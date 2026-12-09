@@ -205,6 +205,14 @@ tester. Do not log document content.
 - **Chrome Web Speech is cloud-backed.** Recognition may send audio to Google
   and needs a network connection. TTS voices vary by OS; a good cloud TTS is a
   likely upgrade. The adapters in `speech.js` are the swap points.
+- **Brave voice input needs its on-device model.** Brave older than 1.100
+  exposes `SpeechRecognition` but has no working cloud transcription service,
+  so the mic fails with a misleading `network` error (your internet is fine).
+  Update to Brave 1.100+, enable “On-device speech recognition” under
+  Settings → Privacy and security and download the English model (~700 MB) —
+  Sensei also offers that download from the mic button when Brave supports
+  it — or use Chrome/Chromium for voice. Chromium's cloud recognizer works,
+  but audio then goes to Google.
 - **Echo / voice barge-in.** While Sensei speaks, the mic listens for an
   interruption. Headphones are recommended. The echo guard ignores transcripts
   that match recent speech, and the Stop button/`Esc`/`Alt+Shift+X` always work.
@@ -244,8 +252,9 @@ tester. Do not log document content.
   a store review; a production release should move toward `activeTab` + optional
   host permissions where feasible.
 - **Mic disclosure.** Chrome may show a mic indicator during listening and
-  barge-in. No audio is sent to your backend; speech recognition is handled by
-  Chrome's service. Disclose this to testers.
+  barge-in. No audio is sent to your backend. In Chrome/Chromium, speech
+  recognition is handled by Google's cloud service; in Brave 1.100+ with the
+  model downloaded, it is processed on-device. Disclose this to testers.
 - **No billing/subscription system** in this MVP. Add budgets and alerts on the
   backend before sharing widely.
 
