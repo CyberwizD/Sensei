@@ -1,0 +1,12 @@
+node_modules/
+*.log
+.DS_Store
+
+# Go builds
+backend/sensei-backend
+backend/backend
+backend/*.test
+
+# Local env / keys
+.env
+.env.*
