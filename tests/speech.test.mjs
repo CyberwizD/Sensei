@@ -1,0 +1,90 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+
+import {
+  isInterruptOnly,
+  looksLikeEcho,
+  sanitizeForSpeech,
+  takeSentences,
+  wordTokens,
+} from "../extension/sidepanel/js/speech.js";
+import { clampRate, normalizeBackendUrl } from "../extension/sidepanel/js/config.js";
+
+test("takeSentences keeps incomplete text for the next stream chunk", () => {
+  const result = takeSentences("Hello world. This is still");
+  assert.deepEqual(result.sentences, ["Hello world."]);
+  assert.equal(result.rest.trim(), "This is still");
+});
+
+test("takeSentences waits when a sentence ends exactly at the buffer edge", () => {
+  const result = takeSentences("Hello world.");
+  assert.deepEqual(result.sentences, []);
+  assert.equal(result.rest, "Hello world.");
+});
+
+test("takeSentences does not split abbreviations", () => {
+  const result = takeSentences("Dr. Smith went home. The next part");
+  assert.deepEqual(result.sentences, ["Dr. Smith went home."]);
+  assert.equal(result.rest.trim(), "The next part");
+});
+
+test("takeSentences splits long unpunctuated runs", () => {
+  const words = Array.from({ length: 120 }, (_, index) => `word${index}`);
+  const result = takeSentences(words.join(" ") + " tail");
+  assert.ok(result.sentences.length >= 1);
+  assert.ok(result.sentences[0].length <= 260);
+  assert.ok(result.rest.length > 0);
+});
+
+test("sanitizeForSpeech removes markdown noise and URLs", () => {
+  const value = sanitizeForSpeech(
+    "## Heading\n**Bold** and _italic_ [link](https://example.com) `code` https://example.org",
+  );
+  assert.equal(value, "Heading Bold and italic link code");
+});
+
+test("wordTokens normalizes punctuation, accents, and contractions", () => {
+  assert.deepEqual(wordTokens("Don't stop — café!"), ["dont", "stop", "café"]);
+});
+
+test("isInterruptOnly recognizes short barge-in phrases", () => {
+  for (const phrase of ["wait", "Wait!", "stop", "hold on", "no", "pause."]) {
+    assert.equal(isInterruptOnly(phrase), true, phrase);
+  }
+  for (const phrase of ["wait why", "stop that step", "no that is wrong", "explain this"]) {
+    assert.equal(isInterruptOnly(phrase), false, phrase);
+  }
+});
+
+test("looksLikeEcho catches transcribed TTS output", () => {
+  const spoken =
+    "The mitochondrion is the site of aerobic respiration and produces ATP through the electron transport chain.";
+  assert.equal(
+    looksLikeEcho("the mitochondrion is the site of aerobic respiration", spoken),
+    true,
+  );
+});
+
+test("looksLikeEcho allows a genuine interruption", () => {
+  const spoken =
+    "The mitochondrion is the site of aerobic respiration and produces ATP through the electron transport chain.";
+  assert.equal(looksLikeEcho("wait why does the second step happen", spoken), false);
+  assert.equal(looksLikeEcho("what does ATP mean", spoken), false);
+});
+
+test("normalizeBackendUrl adds a scheme and trims trailing slashes", () => {
+  assert.equal(normalizeBackendUrl("127.0.0.1:8787/"), "http://127.0.0.1:8787");
+  assert.equal(
+    normalizeBackendUrl("https://api.example.com/sensei///"),
+    "https://api.example.com/sensei",
+  );
+  assert.throws(() => normalizeBackendUrl(""));
+  assert.throws(() => normalizeBackendUrl("ftp://example.com"));
+});
+
+test("clampRate bounds speaking speed", () => {
+  assert.equal(clampRate(9), 1.6);
+  assert.equal(clampRate(0.1), 0.7);
+  assert.equal(clampRate("1.2"), 1.2);
+  assert.equal(clampRate("nope"), 1.05);
+});
