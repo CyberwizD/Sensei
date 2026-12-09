@@ -15,6 +15,7 @@ import {
   looksLikeEcho,
   microphoneErrorMessage,
   speechRecognitionErrorMessage,
+  speechRecognitionNetworkMessage,
   wordTokens,
 } from "./speech.js";
 import { DisplayCapture, displayCaptureErrorMessage } from "./media.js";
@@ -831,6 +832,7 @@ async function startQueryListening() {
   }
 
   if (!mic.active) {
+    if (!(await ensureLocalSpeechModel())) return false;
     const started = mic.start({ mode: "query" });
     if (!started) return false;
   }
@@ -838,6 +840,34 @@ async function startQueryListening() {
   setState("listening");
   showLive("Listening…");
   return true;
+}
+
+async function ensureLocalSpeechModel() {
+  // Brave has no working cloud transcription, so a plain start() there only
+  // produces a misleading "network" error. On Brave 1.100+ the on-device API
+  // can prompt for the one-time model download from this user gesture.
+  // Everywhere else this is a no-op and the browser default is used.
+  const prep = await mic.prepareLocalRecognition();
+  if (prep.status === "not-brave" || prep.status === "unsupported") return true;
+  if (prep.ready) return true;
+
+  if (prep.needsInstall) {
+    showNotice(
+      "Downloading Brave's on-device speech model (about 700 MB, one time). After this, speech is processed on this computer.",
+      { kind: "info", sticky: true },
+    );
+    showLive("Downloading speech model…");
+    const installed = await mic.installLocalRecognition();
+    hideLive();
+    if (installed.ready) {
+      showNotice("Speech model ready. You can talk now.", { kind: "success", ttl: 4000 });
+      return true;
+    }
+  }
+
+  showNotice(speechRecognitionNetworkMessage(), { kind: "error", sticky: true });
+  els.textInput.focus();
+  return false;
 }
 
 function finishQuery() {
@@ -925,12 +955,19 @@ function handleMicError(code, message) {
     return;
   }
 
+  if (code === "network") {
+    if (appState === "listening") setState("idle");
+    hideLive();
+    showNotice(speechRecognitionNetworkMessage(), { kind: "error", sticky: true });
+    return;
+  }
+
   if (appState === "listening") setState("idle");
   hideLive();
-  showNotice(
-    message || speechRecognitionErrorMessage(code),
-    { kind: code === "network" ? "warn" : "error", sticky: code !== "network" },
-  );
+  showNotice(message || speechRecognitionErrorMessage(code), {
+    kind: "error",
+    sticky: true,
+  });
 }
 
 function maybeBargeIn(text) {
@@ -967,9 +1004,17 @@ function triggerBargeIn(text) {
   }
 }
 
-function startBargeListening() {
+async function startBargeListening() {
   if (!settings.voiceBargeIn || !micReady || !mic.supported) return;
   if (!currentTurn || mic.active) return;
+
+  // Never start a doomed cloud recognizer in Brave: if the on-device model
+  // is not ready yet, voice barge-in waits until the user clicks the mic once
+  // (which offers the model download). Stop/Esc still interrupt reliably.
+  const prep = await mic.prepareLocalRecognition();
+  if (prep.needsInstall || prep.status === "unavailable" || prep.status === "error") return;
+  if (!currentTurn || mic.active) return;
+
   mic.resetTranscript();
   mic.start({ mode: "barge" });
 }
@@ -977,7 +1022,7 @@ function startBargeListening() {
 function handleSpeechStart() {
   if (!currentTurn) return;
   setState("speaking");
-  startBargeListening();
+  void startBargeListening();
 }
 
 function handleSpeechEnd() {
