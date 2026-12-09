@@ -2,9 +2,13 @@ import test from "node:test";
 import assert from "node:assert/strict";
 
 import {
+  SpeechInput,
+  isBraveNavigator,
+  isChromiumNavigator,
   isInterruptOnly,
   looksLikeEcho,
   sanitizeForSpeech,
+  speechRecognitionNetworkMessage,
   takeSentences,
   wordTokens,
 } from "../extension/sidepanel/js/speech.js";
@@ -87,4 +91,40 @@ test("clampRate bounds speaking speed", () => {
   assert.equal(clampRate(0.1), 0.7);
   assert.equal(clampRate("1.2"), 1.2);
   assert.equal(clampRate("nope"), 1.05);
+});
+
+test("Brave is detected from navigator.brave or user-agent brands", () => {
+  const braveNav = {
+    brave: {},
+    userAgent: "Mozilla/5.0 HeadlessChrome/157.0.0.0 Safari/537.36",
+    userAgentData: { brands: [{ brand: "Brave", version: "157" }, { brand: "Chromium", version: "157" }] },
+  };
+  const chromiumNav = {
+    userAgent: "Mozilla/5.0 HeadlessChrome/155.0.0.0 Safari/537.36",
+    userAgentData: { brands: [{ brand: "Chromium", version: "155" }] },
+  };
+
+  assert.equal(isBraveNavigator(braveNav), true);
+  assert.equal(isBraveNavigator(chromiumNav), false);
+  assert.equal(isChromiumNavigator(chromiumNav), true);
+  assert.equal(isChromiumNavigator(braveNav), false);
+});
+
+test("the network error guidance names the Brave on-device model fix", () => {
+  const braveNav = { brave: {}, userAgent: "Mozilla/5.0", userAgentData: { brands: [] } };
+  const message = speechRecognitionNetworkMessage(braveNav);
+  assert.match(message, /Brave/);
+  assert.match(message, /On-device speech recognition/);
+  assert.match(message, /mic and internet are probably fine/);
+});
+
+test("prepareLocalRecognition is a no-op outside Brave", async () => {
+  const input = new SpeechInput({ lang: "en-US" });
+  // No SpeechRecognition constructor exists in Node, so this must report
+  // "unsupported" (or "not-brave" if a constructor is ever present) and must
+  // never flip useLocal on.
+  const result = await input.prepareLocalRecognition();
+  assert.equal(result.ready, false);
+  assert.equal(result.needsInstall, false);
+  assert.equal(input.useLocal, false);
 });
