@@ -1,0 +1,230 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Sensei</title>
+    <link rel="stylesheet" href="styles.css" />
+  </head>
+  <body>
+    <div class="app">
+      <header class="topbar">
+        <div class="brand">
+          <span class="mark" aria-hidden="true">
+            <svg viewBox="0 0 32 32" width="28" height="28">
+              <rect x="1" y="1" width="30" height="30" rx="9" fill="#141821" stroke="#2c3444" stroke-width="1.5" />
+              <path d="M 23 9 A 8.5 8.5 0 1 0 24.2 20" fill="none" stroke="#e4572e" stroke-width="2.6" stroke-linecap="round" />
+              <circle cx="24.6" cy="8" r="1.7" fill="#f7e9d7" />
+            </svg>
+          </span>
+          <div class="brand-copy">
+            <h1>Sensei</h1>
+            <p>your reading companion</p>
+          </div>
+        </div>
+        <div class="topbar-actions">
+          <button id="newSessionBtn" class="icon-btn" type="button" title="Start a new session" aria-label="Start a new session">
+            <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round">
+              <path d="M20 11a8 8 0 1 0-2.3 6.3" />
+              <path d="M20 5v6h-6" />
+            </svg>
+          </button>
+          <button id="settingsBtn" class="icon-btn" type="button" title="Settings" aria-label="Settings">
+            <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round">
+              <circle cx="12" cy="12" r="3.2" />
+              <path d="M19.4 15a1.7 1.7 0 0 0 .34 1.87l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.7 1.7 0 0 0-1.87-.34 1.7 1.7 0 0 0-1.03 1.56V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.11-1.56 1.7 1.7 0 0 0-1.87.34l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06A1.7 1.7 0 0 0 4.6 15a1.7 1.7 0 0 0-1.56-1.03H3a2 2 0 1 1 0-4h.1A1.7 1.7 0 0 0 4.66 8.9a1.7 1.7 0 0 0-.34-1.87L4.26 7a2 2 0 1 1 2.83-2.83l.06.06A1.7 1.7 0 0 0 9 4.6h.08A1.7 1.7 0 0 0 10.1 3.04V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1.03 1.56 1.7 1.7 0 0 0 1.87-.34l.06-.06A2 2 0 1 1 19.9 7.1l-.06.06a1.7 1.7 0 0 0-.34 1.87v.08A1.7 1.7 0 0 0 21 10.1h.06a2 2 0 1 1 0 4H21a1.7 1.7 0 0 0-1.56 1.03Z" />
+            </svg>
+          </button>
+        </div>
+      </header>
+
+      <div class="statusrow">
+        <div id="statePill" class="pill" data-state="idle" role="status" aria-live="polite">
+          <span class="dot" aria-hidden="true"></span>
+          <span id="stateLabel">Idle</span>
+        </div>
+        <button id="contextChip" class="chip" type="button" title="Reading context">
+          <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true">
+            <path d="M4 5.5A2.5 2.5 0 0 1 6.5 3H20v16.5A1.5 1.5 0 0 1 18.5 21H6.5A2.5 2.5 0 0 1 4 18.5z" />
+            <path d="M4 18.5A2.5 2.5 0 0 1 6.5 16H20" />
+          </svg>
+          <span id="contextChipText">No page context</span>
+        </button>
+      </div>
+
+      <main id="transcript" class="transcript" role="log" aria-live="polite" aria-relevant="additions text">
+        <section id="emptyState" class="empty">
+          <div class="empty-mark" aria-hidden="true">
+            <svg viewBox="0 0 64 64" width="52" height="52" fill="none">
+              <path d="M45 14A21 21 0 1 0 48 42" stroke="var(--accent)" stroke-width="4" stroke-linecap="round" opacity=".9" />
+              <circle cx="48" cy="12" r="3.4" fill="var(--text)" opacity=".85" />
+            </svg>
+          </div>
+          <h2>Start with what's in front of you</h2>
+          <p class="empty-copy">
+            Ask about the page, a selection, or share a PDF/Word window. Sensei explains first — and only reads
+            word-for-word when you ask.
+          </p>
+          <div class="prompt-grid">
+            <button type="button" data-prompt="Explain this section in plain language.">Explain this section</button>
+            <button type="button" data-prompt="Read that paragraph out loud, word for word.">Read that paragraph out loud</button>
+            <button type="button" data-prompt="Give me a simpler example of the main idea here.">Give me a simpler example</button>
+          </div>
+          <p class="empty-hint">Tip: select a passage on the page to make Sensei focus on it.</p>
+        </section>
+      </main>
+
+      <div id="notice" class="notice" hidden>
+        <span id="noticeText" class="notice-text"></span>
+        <button id="noticeAction" class="notice-action" type="button" hidden></button>
+        <button id="noticeClose" class="notice-close" type="button" aria-label="Dismiss">×</button>
+      </div>
+
+      <div id="attachment" class="attachment" hidden>
+        <img id="attachmentThumb" alt="Frame attached to the next question" />
+        <div class="attachment-copy">
+          <strong id="attachmentLabel">Frame attached</strong>
+          <span id="attachmentMeta">Sent with your next question</span>
+        </div>
+        <button id="clearAttachment" class="icon-btn small" type="button" aria-label="Remove attached frame">×</button>
+      </div>
+
+      <footer class="composer-area">
+        <div id="liveLine" class="live-line" hidden>
+          <span class="live-dot" aria-hidden="true"></span>
+          <span id="liveText"></span>
+        </div>
+
+        <form id="composer" class="composer" autocomplete="off">
+          <button id="micBtn" class="mic-btn" type="button" title="Talk (click or hold Space)" aria-label="Start listening" aria-pressed="false">
+            <svg viewBox="0 0 24 24" width="21" height="21" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+              <rect x="9" y="3" width="6" height="11" rx="3" />
+              <path d="M5.5 11.5a6.5 6.5 0 0 0 13 0" />
+              <path d="M12 18v3" />
+            </svg>
+          </button>
+          <input id="textInput" type="text" placeholder="Ask about what you're reading…" aria-label="Question" maxlength="2000" />
+          <button id="sendBtn" class="send-btn" type="submit" title="Send" aria-label="Send question">
+            <svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M4 12h15" />
+              <path d="m13 6 6 6-6 6" />
+            </svg>
+          </button>
+        </form>
+
+        <div class="actions">
+          <button id="stopBtn" class="action-btn" type="button" disabled>
+            <svg viewBox="0 0 24 24" width="14" height="14" fill="currentColor" aria-hidden="true">
+              <rect x="7" y="7" width="10" height="10" rx="2" />
+            </svg>
+            Stop
+          </button>
+          <button id="watchBtn" class="action-btn" type="button" aria-pressed="false" title="Share a PDF, Word, or slide window">
+            <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true">
+              <rect x="3" y="4.5" width="18" height="12.5" rx="2" />
+              <path d="M8.5 20h7M12 17v3" />
+            </svg>
+            <span id="watchLabel">Watch window</span>
+          </button>
+          <button id="snapBtn" class="action-btn" type="button" title="Capture a frame now">
+            <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true">
+              <path d="M4 8.5A2.5 2.5 0 0 1 6.5 6h1.2l1.1-1.7A1.5 1.5 0 0 1 10.1 3.5h3.8a1.5 1.5 0 0 1 1.3.8L16.3 6h1.2A2.5 2.5 0 0 1 20 8.5v8A2.5 2.5 0 0 1 17.5 19h-11A2.5 2.5 0 0 1 4 16.5z" />
+              <circle cx="12" cy="12.5" r="3.2" />
+            </svg>
+            Snapshot
+          </button>
+        </div>
+
+        <p class="hint">
+          <kbd>Space</kbd> hold to talk · <kbd>Esc</kbd> interrupt · <kbd>Alt</kbd>+<kbd>Shift</kbd>+<kbd>S</kbd> listen
+        </p>
+      </footer>
+    </div>
+
+    <dialog id="settingsDialog" class="settings">
+      <form id="settingsForm" method="dialog">
+        <header class="settings-head">
+          <h2>Settings</h2>
+          <button id="closeSettingsBtn" class="icon-btn" type="button" aria-label="Close settings">×</button>
+        </header>
+
+        <label class="field">
+          <span>Backend URL</span>
+          <input id="backendUrl" type="url" spellcheck="false" placeholder="http://127.0.0.1:8787" />
+          <small>Your Go proxy holds the model keys. The extension never stores them.</small>
+        </label>
+
+        <label class="field">
+          <span>Session token <em>optional</em></span>
+          <input id="sessionToken" type="password" spellcheck="false" placeholder="dev token" />
+        </label>
+
+        <div class="field">
+          <span>Voice</span>
+          <select id="voiceSelect"></select>
+        </div>
+
+        <div class="field">
+          <span>Speaking speed <output id="rateValue">1.05×</output></span>
+          <input id="rateInput" type="range" min="0.7" max="1.6" step="0.05" />
+        </div>
+
+        <label class="field">
+          <span>Recognition language</span>
+          <select id="langSelect">
+            <option value="en-US">English (US)</option>
+            <option value="en-GB">English (UK)</option>
+            <option value="en-AU">English (Australia)</option>
+            <option value="en-IN">English (India)</option>
+            <option value="en-CA">English (Canada)</option>
+            <option value="es-ES">Spanish (Spain)</option>
+            <option value="fr-FR">French</option>
+            <option value="de-DE">German</option>
+            <option value="pt-BR">Portuguese (Brazil)</option>
+            <option value="hi-IN">Hindi</option>
+            <option value="ja-JP">Japanese</option>
+          </select>
+        </label>
+
+        <label class="check">
+          <input id="voiceBargeIn" type="checkbox" />
+          <span>
+            <strong>Voice barge-in while speaking</strong>
+            <small>Say “wait” or start a question to cut Sensei off. Headphones recommended. The Stop button always works.</small>
+          </span>
+        </label>
+
+        <label class="check">
+          <input id="autoContext" type="checkbox" />
+          <span>
+            <strong>Use the active page's text automatically</strong>
+            <small>Selection first, then visible text, then the page's main content.</small>
+          </span>
+        </label>
+
+        <label class="check">
+          <input id="autoFrame" type="checkbox" />
+          <span>
+            <strong>Snapshot pages without readable text</strong>
+            <small>Useful for PDFs, scans, and slide viewers where text extraction fails.</small>
+          </span>
+        </label>
+
+        <div class="settings-actions">
+          <button id="testBackendBtn" class="ghost-btn" type="button">Test connection</button>
+          <button class="primary-btn" type="submit">Save</button>
+        </div>
+        <p id="healthStatus" class="health" hidden></p>
+
+        <div class="danger-zone">
+          <button id="clearSessionBtn" class="danger-btn" type="button">Start a new session</button>
+          <small>Clears the transcript and short-term memory. Settings stay.</small>
+        </div>
+      </form>
+    </dialog>
+
+    <video id="captureVideo" class="capture-video" playsinline muted></video>
+
+    <script type="module" src="js/app.js"></script>
+  </body>
+</html>
