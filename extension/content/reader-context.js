@@ -1,0 +1,295 @@
+/**
+ * Sensei — reader context content script.
+ *
+ * Extracts a bounded snapshot of the page the user is reading:
+ *   - current selection (highest-signal context)
+ *   - text visible in the viewport
+ *   - the main readable text of the document
+ *   - lightweight metadata
+ *
+ * It is intentionally dependency-free and defensive: it must never throw
+ * inside the host page, and it must never return an unbounded payload.
+ */
+
+(() => {
+  const INSTALL_KEY = "__senseiReaderContextInstalled";
+  if (globalThis[INSTALL_KEY]) return;
+  globalThis[INSTALL_KEY] = true;
+
+  const MAX_PAGE_TEXT = 10000;
+  const MAX_VISIBLE_TEXT = 4500;
+  const MAX_SELECTION = 4000;
+  const MAX_HEADINGS = 12;
+
+  const SKIP_TAGS = new Set([
+    "SCRIPT", "STYLE", "NOSCRIPT", "TEMPLATE", "SVG", "CANVAS", "IFRAME",
+    "OBJECT", "EMBED", "VIDEO", "AUDIO", "NAV", "ASIDE", "FOOTER", "HEADER",
+    "FORM", "BUTTON", "SELECT", "TEXTAREA", "INPUT", "OPTION", "DIALOG",
+  ]);
+
+  const SKIP_ROLES = new Set([
+    "navigation", "banner", "contentinfo", "complementary", "search",
+    "menu", "menubar", "dialog", "alertdialog", "toolbar",
+  ]);
+
+  const CONTENT_SELECTORS = [
+    "article",
+    "main",
+    "[role='main']",
+    ".markdown-body",
+    ".markdown",
+    ".md-content",
+    ".docs-content",
+    ".doc-content",
+    ".article-content",
+    ".article-body",
+    ".post-content",
+    ".entry-content",
+    ".notion-page-content",
+    "#content",
+    "#main",
+    ".content",
+  ];
+
+  const BLOCK_SELECTOR = [
+    "p", "li", "h1", "h2", "h3", "h4", "h5", "h6", "pre", "blockquote",
+    "td", "th", "dd", "dt", "figcaption", "div", "section", "article",
+  ].join(",");
+
+  chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
+    if (!message || message.type !== "SENSEI_READ_CONTEXT") return;
+    try {
+      sendResponse(readContext());
+    } catch (error) {
+      sendResponse({
+        ok: false,
+        error: error instanceof Error ? error.message : String(error),
+      });
+    }
+  });
+
+  function readContext() {
+    const url = location.href;
+    const docKind = guessDocKind(url, document.contentType);
+    const selection = normalizeText(getSelectionText()).slice(0, MAX_SELECTION);
+    const visibleText = normalizeText(collectVisibleText()).slice(0, MAX_VISIBLE_TEXT);
+    const main = pickMainElement();
+    const pageText = truncateMiddle(normalizeText(safeInnerText(main)), MAX_PAGE_TEXT);
+
+    return {
+      ok: true,
+      title: document.title || "",
+      url,
+      selection,
+      visibleText,
+      pageText,
+      docKind,
+      headings: collectHeadings(),
+      wordCount: pageText ? pageText.split(/\s+/).length : 0,
+      truncated: pageText.length >= MAX_PAGE_TEXT,
+      language: document.documentElement.lang || "",
+    };
+  }
+
+  function getSelectionText() {
+    try {
+      const selection = window.getSelection();
+      return selection ? selection.toString() : "";
+    } catch {
+      return "";
+    }
+  }
+
+  function pickMainElement() {
+    let best = null;
+    let bestLength = 0;
+
+    for (const selector of CONTENT_SELECTORS) {
+      let elements;
+      try {
+        elements = document.querySelectorAll(selector);
+      } catch {
+        continue;
+      }
+      for (const element of elements) {
+        if (!isElementVisible(element)) continue;
+        const length = safeInnerText(element).trim().length;
+        if (length > bestLength) {
+          best = element;
+          bestLength = length;
+        }
+      }
+    }
+
+    // A semantic content container usually beats the whole body, which drags
+    // in navigation and cookie banners. Only fall back to body if needed.
+    if (best && bestLength >= 200) return best;
+
+    const bodyText = document.body ? safeInnerText(document.body).trim() : "";
+    if (bodyText.length >= 200) return document.body;
+    return best || document.body || document.documentElement;
+  }
+
+  function collectVisibleText() {
+    if (!document.body) return "";
+    const viewportHeight = window.innerHeight || 800;
+    const topBound = viewportHeight * -0.35;
+    const bottomBound = viewportHeight * 1.35;
+
+    const groups = new Map();
+    const skipCache = new WeakMap();
+    const rectCache = new WeakMap();
+    const blockCache = new WeakMap();
+
+    let node;
+    const walker = document.createTreeWalker(
+      document.body,
+      NodeFilter.SHOW_TEXT,
+      null,
+    );
+
+    while ((node = walker.nextNode())) {
+      const raw = node.nodeValue;
+      if (!raw || !raw.trim()) continue;
+
+      const parent = node.parentElement;
+      if (!parent) continue;
+      if (shouldSkip(parent, skipCache)) continue;
+
+      let rect = rectCache.get(parent);
+      if (!rect) {
+        rect = parent.getBoundingClientRect();
+        rectCache.set(parent, rect);
+      }
+      if (rect.width <= 1 || rect.height <= 1) continue;
+      if (rect.bottom < topBound || rect.top > bottomBound) continue;
+
+      const style = getComputedStyle(parent);
+      if (style.display === "none" || style.visibility === "hidden") continue;
+      if (Number(style.opacity) === 0) continue;
+
+      let block = blockCache.get(parent);
+      if (block === undefined) {
+        block = parent.closest(BLOCK_SELECTOR) || parent;
+        blockCache.set(parent, block);
+      }
+
+      const existing = groups.get(block);
+      if (existing) {
+        existing.push(raw);
+      } else {
+        groups.set(block, [raw]);
+      }
+
+      if (groups.size > 900) break; // safety valve for pathological pages
+    }
+
+    const parts = [];
+    for (const texts of groups.values()) {
+      const text = normalizeText(texts.join(" "));
+      if (text) parts.push(text);
+    }
+    return parts.join("\n");
+  }
+
+  function shouldSkip(element, cache) {
+    const cached = cache.get(element);
+    if (cached !== undefined) return cached;
+
+    let skip = false;
+    let current = element;
+    let depth = 0;
+
+    while (current && current !== document.body && depth < 8) {
+      const tag = current.tagName;
+      if (SKIP_TAGS.has(tag)) {
+        skip = true;
+        break;
+      }
+      const role = current.getAttribute && current.getAttribute("role");
+      if (role && SKIP_ROLES.has(role)) {
+        skip = true;
+        break;
+      }
+      if (current.getAttribute && current.getAttribute("aria-hidden") === "true") {
+        skip = true;
+        break;
+      }
+      if (current.isContentEditable) break; // docs editors are content
+      current = current.parentElement;
+      depth += 1;
+    }
+
+    cache.set(element, skip);
+    return skip;
+  }
+
+  function isElementVisible(element) {
+    if (!element || !element.getBoundingClientRect) return false;
+    const rect = element.getBoundingClientRect();
+    if (rect.width <= 1 || rect.height <= 1) return false;
+    const style = getComputedStyle(element);
+    return style.display !== "none" && style.visibility !== "hidden";
+  }
+
+  function collectHeadings() {
+    const headings = [];
+    let elements;
+    try {
+      elements = document.querySelectorAll("h1, h2, h3");
+    } catch {
+      return headings;
+    }
+    for (const element of elements) {
+      if (headings.length >= MAX_HEADINGS) break;
+      if (!isElementVisible(element)) continue;
+      const text = normalizeText(element.innerText || element.textContent || "");
+      if (text && text.length <= 160) headings.push(text);
+    }
+    return headings;
+  }
+
+  function safeInnerText(element) {
+    if (!element) return "";
+    try {
+      if (typeof element.innerText === "string" && element.innerText) {
+        return element.innerText;
+      }
+      return element.textContent || "";
+    } catch {
+      return "";
+    }
+  }
+
+  function normalizeText(input) {
+    if (!input) return "";
+    return String(input)
+      .replace(/\u00a0/g, " ")
+      .replace(/[\u200b-\u200d\ufeff]/g, "")
+      .replace(/\r\n?/g, "\n")
+      .split("\n")
+      .map((line) => line.replace(/[ \t]+/g, " ").trim())
+      .filter(Boolean)
+      .join("\n")
+      .trim();
+  }
+
+  function truncateMiddle(text, maxLength) {
+    if (!text || text.length <= maxLength) return text || "";
+    const headLength = Math.floor(maxLength * 0.65);
+    const tailLength = Math.max(0, maxLength - headLength - 8);
+    return `${text.slice(0, headLength)}\n[…]\n${text.slice(-tailLength)}`;
+  }
+
+  function guessDocKind(url, contentType) {
+    const lower = String(url || "").toLowerCase();
+    if (String(contentType || "").toLowerCase() === "application/pdf") return "pdf";
+    if (/\.pdf(?:[?#]|$)/.test(lower)) return "pdf";
+    if (/docs\.google\.com\/document\//.test(lower)) return "gdoc";
+    if (/docs\.google\.com\/presentation\//.test(lower)) return "slides";
+    if (/docs\.google\.com\/spreadsheets\//.test(lower)) return "sheet";
+    if (/\.(pptx?|key)(?:[?#]|$)/.test(lower)) return "slides";
+    if (/\.(docx?|rtf|odt)(?:[?#]|$)/.test(lower)) return "document";
+    return "web";
+  }
+})();
