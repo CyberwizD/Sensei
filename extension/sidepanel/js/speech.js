@@ -374,6 +374,52 @@ export class SpeechOutput {
   }
 }
 
+export function isBraveNavigator(nav = globalThis.navigator) {
+  if (!nav) return false;
+  const brands = Array.isArray(nav.userAgentData?.brands) ? nav.userAgentData.brands : [];
+  return Boolean(
+    nav.brave ||
+      brands.some((brand) => brand?.brand === "Brave") ||
+      /\bBrave\//.test(nav.userAgent || ""),
+  );
+}
+
+export function isChromiumNavigator(nav = globalThis.navigator) {
+  if (!nav || isBraveNavigator(nav)) return false;
+  const brands = Array.isArray(nav.userAgentData?.brands) ? nav.userAgentData.brands : [];
+  return Boolean(
+    brands.some((brand) => brand?.brand === "Chromium") || /\bChromium\//.test(nav.userAgent || ""),
+  );
+}
+
+export async function detectBrave(nav = globalThis.navigator) {
+  try {
+    if (nav?.brave && typeof nav.brave.isBrave === "function") {
+      return Boolean(await nav.brave.isBrave());
+    }
+  } catch {
+    /* fall through to the synchronous checks */
+  }
+  return isBraveNavigator(nav);
+}
+
+export function speechNetworkMessageForBrowser({ brave = false, chromium = false } = {}) {
+  if (brave) {
+    return "Brave could not transcribe that. Brave <1.100 exposes SpeechRecognition but has no working cloud transcription service, so it reports a misleading “network” error — your mic and internet are probably fine. Update Brave to 1.100 or later, enable “On-device speech recognition” in Settings → Privacy and security and download the English model, or use Chrome/Chromium for voice. Typing works now.";
+  }
+  if (chromium) {
+    return "Chromium's speech service could not complete that request. Your connection may be fine — Chromium builds can lack Google's cloud speech backend. Try Chrome, or type your question.";
+  }
+  return "The browser's speech recognition service could not be reached. Check your connection and microphone permission, or type your question.";
+}
+
+export function speechRecognitionNetworkMessage(nav = globalThis.navigator) {
+  return speechNetworkMessageForBrowser({
+    brave: isBraveNavigator(nav),
+    chromium: isChromiumNavigator(nav),
+  });
+}
+
 export class SpeechInput {
   constructor({
     lang = "en-US",
@@ -398,10 +444,81 @@ export class SpeechInput {
     this.keepAlive = false;
     this.aborted = false;
     this.generation = 0;
+    this.useLocal = false;
+    this.localStatus = "";
+    this._bravePromise = null;
+    this._installPromise = null;
   }
 
   get supported() {
     return Boolean(SpeechRecognitionConstructor());
+  }
+
+  async prepareLocalRecognition() {
+    const Constructor = SpeechRecognitionConstructor();
+    if (!Constructor) return { status: "unsupported", ready: false, needsInstall: false };
+
+    if (!this._bravePromise) this._bravePromise = detectBrave();
+    const brave = await this._bravePromise;
+    if (!brave) return { status: "not-brave", ready: false, needsInstall: false };
+
+    if (typeof Constructor.available !== "function") {
+      this.localStatus = "unsupported";
+      return { status: "unsupported", ready: false, needsInstall: false };
+    }
+
+    let status;
+    try {
+      status = await Constructor.available({ langs: [this.lang], processLocally: true });
+    } catch {
+      this.localStatus = "error";
+      return { status: "error", ready: false, needsInstall: false };
+    }
+
+    this.localStatus = String(status || "");
+    if (status === "available") {
+      this.useLocal = true;
+      return { status, ready: true, needsInstall: false };
+    }
+    if (status === "downloadable" || status === "downloading") {
+      this.useLocal = false;
+      return { status, ready: false, needsInstall: true };
+    }
+    this.useLocal = false;
+    return { status: this.localStatus, ready: false, needsInstall: false };
+  }
+
+  async installLocalRecognition() {
+    if (this._installPromise) return this._installPromise;
+
+    this._installPromise = (async () => {
+      const Constructor = SpeechRecognitionConstructor();
+      if (!Constructor || typeof Constructor.install !== "function") {
+        return { status: this.localStatus || "unsupported", ready: false };
+      }
+      try {
+        await Constructor.install({ langs: [this.lang], processLocally: true });
+      } catch {
+        return { status: this.localStatus || "error", ready: false };
+      }
+
+      let status = "";
+      try {
+        status =
+          typeof Constructor.available === "function"
+            ? await Constructor.available({ langs: [this.lang], processLocally: true })
+            : "";
+      } catch {
+        status = "";
+      }
+      this.localStatus = String(status || "");
+      this.useLocal = status === "available";
+      return { status: this.localStatus, ready: this.useLocal };
+    })().finally(() => {
+      this._installPromise = null;
+    });
+
+    return this._installPromise;
   }
 
   start({ mode = "query" } = {}) {
@@ -432,6 +549,13 @@ export class SpeechInput {
     recognition.interimResults = true;
     recognition.lang = this.lang;
     recognition.maxAlternatives = 1;
+    if (this.useLocal && "processLocally" in recognition) {
+      try {
+        recognition.processLocally = true;
+      } catch {
+        /* fall back to the browser default */
+      }
+    }
 
     recognition.onstart = () => {
       if (generation !== this.generation) return;
@@ -469,7 +593,14 @@ export class SpeechInput {
       if (generation !== this.generation) return;
       const code = event?.error || "unknown";
       if (code === "no-speech" || code === "aborted") return;
-      if (code === "not-allowed" || code === "service-not-allowed") {
+      if (
+        code === "not-allowed" ||
+        code === "service-not-allowed" ||
+        code === "network" ||
+        code === "language-not-supported"
+      ) {
+        // Stop the barge-in restart loop: retrying cannot fix a missing or
+        // unavailable speech backend, it would only spam the same error.
         this.keepAlive = false;
         this.aborted = true;
       }
@@ -555,6 +686,8 @@ export class SpeechInput {
 
   setLang(lang) {
     this.lang = String(lang || "en-US");
+    this.useLocal = false;
+    this.localStatus = "";
     if (this.active) this.abort();
   }
 }
@@ -591,15 +724,15 @@ export function speechRecognitionErrorMessage(code) {
   switch (code) {
     case "not-allowed":
     case "service-not-allowed":
-      return "Chrome blocked speech recognition. Allow microphone access, then click the mic again. Typing still works.";
+      return "The browser blocked speech recognition. Allow microphone access, then click the mic again. Typing still works.";
     case "audio-capture":
       return "No microphone input was available for speech recognition.";
     case "network":
-      return "Chrome's speech recognition service could not be reached. Check your connection, or type your question.";
+      return speechRecognitionNetworkMessage();
     case "language-not-supported":
-      return "That recognition language is not supported by Chrome. Try English (US) in Settings.";
+      return "That recognition language is not available in this browser. In Brave, download the English on-device model (Settings → Privacy and security) and use an English recognition language. Typing works now.";
     case "unsupported":
-      return "This browser does not support speech recognition. Use Chrome, or type your question below.";
+      return "This browser has no working speech-recognition service. Voice input needs Chrome/Chromium, or Brave 1.100+ with its on-device model downloaded. You can type your question below.";
     case "start-failed":
       return "Speech recognition could not start. Click the mic again, or type your question.";
     default:
