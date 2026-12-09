@@ -405,7 +405,7 @@ export async function detectBrave(nav = globalThis.navigator) {
 
 export function speechNetworkMessageForBrowser({ brave = false, chromium = false } = {}) {
   if (brave) {
-    return "Brave could not transcribe that. Brave <1.100 exposes SpeechRecognition but has no working cloud transcription service, so it reports a misleading “network” error — your mic and internet are probably fine. Update Brave to 1.100 or later, enable “On-device speech recognition” in Settings → Privacy and security and download the English model, or use Chrome/Chromium for voice. Typing works now.";
+    return "Brave could not transcribe that. Brave exposes SpeechRecognition but has no working cloud transcription service, so it reports a misleading “network” error — your mic and internet are probably fine. Fix in Brave: open brave://flags/#brave-on-device-speech-recognition, set “Brave On-Device Speech Recognition” to Enabled and relaunch, then in Settings → Privacy and security turn on “On-device speech recognition” and download the English model (~700 MB). Or use Chrome/Chromium for voice. Typing works now.";
   }
   if (chromium) {
     return "Chromium's speech service could not complete that request. Your connection may be fine — Chromium builds can lack Google's cloud speech backend. Try Chrome, or type your question.";
