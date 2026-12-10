@@ -345,6 +345,13 @@ function setContextChipFromCollection({ context, image, imageLabel }) {
     );
     return;
   }
+  if (context?.focusedText) {
+    updateContextChip(
+      `Focus · ${formatNumber(context.focusedText.length)} chars`,
+      `${context.title || "Focused passage"}\nParagraph near the center of the viewport`,
+    );
+    return;
+  }
   const textLength = (context?.visibleText || context?.pageText || "").length;
   if (textLength > 0) {
     updateContextChip(
@@ -383,7 +390,11 @@ function showContextReview(collected, { consent = false } = {}) {
   els.contextTitle.textContent = summary.title;
   els.contextTextSize.textContent = summary.totalTextChars
     ? `${formatNumber(summary.totalTextChars)} characters total` +
-      (summary.selectionChars ? ` · ${formatNumber(summary.selectionChars)} selected` : "")
+      (summary.selectionChars
+        ? ` · ${formatNumber(summary.selectionChars)} selected`
+        : summary.focusedChars
+          ? ` · ${formatNumber(summary.focusedChars)} focused`
+          : "")
     : "No readable text";
   els.contextImageStatus.textContent = summary.hasImage ? summary.imageLabel : "No frame";
 
@@ -689,6 +700,9 @@ async function collectReadingContext() {
         url: "",
         selection: "",
         selectionVerbatim: "",
+        focusedText: "",
+        focusedVerbatim: "",
+        focusKind: "none",
         visibleText: "",
         pageText: "",
         docKind: "window",
@@ -712,6 +726,9 @@ async function collectReadingContext() {
           url: "",
           selection: "",
           selectionVerbatim: "",
+          focusedText: "",
+          focusedVerbatim: "",
+          focusKind: "none",
           visibleText: "",
           pageText: "",
           docKind: "window",
@@ -738,6 +755,9 @@ async function collectReadingContext() {
     url: tab?.url || "",
     selection: "",
     selectionVerbatim: "",
+    focusedText: "",
+    focusedVerbatim: "",
+    focusKind: "none",
     visibleText: "",
     pageText: "",
     docKind: guessDocKind(tab?.url || ""),
@@ -753,6 +773,9 @@ async function collectReadingContext() {
         url: page.url || tab.url || "",
         selection: page.selection || "",
         selectionVerbatim: page.selectionVerbatim || "",
+        focusedText: page.focusedText || "",
+        focusedVerbatim: page.focusedVerbatim || "",
+        focusKind: page.focusKind || "none",
         visibleText: page.visibleText || "",
         pageText: page.pageText || "",
         docKind: page.docKind || context.docKind,
@@ -763,7 +786,7 @@ async function collectReadingContext() {
     }
   }
 
-  const text = `${context.selection || ""}${context.visibleText || ""}${context.pageText || ""}`;
+  const text = `${context.selection || ""}${context.focusedText || ""}${context.visibleText || ""}${context.pageText || ""}`;
   const hasText = text.trim().length > 120;
 
   if (!image && settings.autoContext && settings.autoFrame && tab && !hasText) {
@@ -1206,6 +1229,9 @@ async function ask(rawText, { source = "typed" } = {}) {
       url: activeTab?.url || "",
       selection: "",
       selectionVerbatim: "",
+      focusedText: "",
+      focusedVerbatim: "",
+      focusKind: "none",
       visibleText: "",
       pageText: "",
       docKind: guessDocKind(activeTab?.url || ""),
