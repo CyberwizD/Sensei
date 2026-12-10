@@ -58,6 +58,7 @@ Request body:
     "title": "Cell Biology — Lecture 4",
     "url": "https://example.edu/notes/cell-biology",
     "selection": "The mitochondrion is the site of aerobic respiration…",
+    "selectionVerbatim": "The mitochondrion is the site of aerobic respiration…",
     "visibleText": "Text currently visible in the viewport…",
     "pageText": "The page's main readable text, bounded…",
     "docKind": "web",
@@ -81,6 +82,7 @@ Field notes:
 | `mode` | Always `"auto"` from the MVP extension. The backend decides whether the user asked for verbatim reading. `"explain"` / `"verbatim"` are reserved for future clients. |
 | `context.source` | `selection`, `tab`, `window`, or `none`. |
 | `context.selection` | Highlighted text, if any. Highest-signal context. max 4,000 chars. |
+| `context.selectionVerbatim` | Source-preserving selected text for explicit read-aloud requests. max 4,000 chars. Use this instead of normalized `selection` in verbatim mode. |
 | `context.visibleText` | Text in the viewport. max 4,500 chars. |
 | `context.pageText` | Main article/document text. max 10,000 chars. |
 | `context.headings` | Up to 12 headings, for orientation. |
@@ -108,7 +110,7 @@ start before the answer is finished.
 
 ```
 event: meta
-data: {"turnId":"9c2a…","model":"your-model","mock":false}
+data: {"turnId":"9c2a…","model":"your-model","mock":false,"responseMode":"explain"}
 
 event: delta
 data: {"text":"Here's the short version. "}
@@ -121,6 +123,8 @@ data: {"turnId":"9c2a…","usage":{"inputTokens":812,"outputTokens":118}}
 ```
 
 - `meta` is optional but useful for telemetry and the mock notice.
+- `meta.responseMode` should be `"explain"` or `"verbatim"`. The client uses
+  it to avoid stripping source markers and URLs from explicit read-aloud text.
 - `delta.text` is appended and spoken immediately. Include whitespace. Plain
   prose only.
 - `done` closes the logical turn. The extension finalizes the transcript and
@@ -158,9 +162,9 @@ handler sees `r.Context().Done()`; cancel the upstream provider request so you
 are not billed for tokens nobody hears. Do not write a `done` event after an
 abort.
 
-The interrupted partial answer stays in the transcript and is included in the
-next request's `recentTurns` with an interruption marker. Treat that as context,
-not as something to repeat.
+The interrupted generated answer stays visible in the transcript. Only audio
+that finished speaking is included in the next request's `recentTurns`, with an
+interruption marker. Treat that as context, not as something to repeat.
 
 ### Errors
 
