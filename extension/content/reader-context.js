@@ -71,7 +71,11 @@
   function readContext() {
     const url = location.href;
     const docKind = guessDocKind(url, document.contentType);
-    const selection = normalizeText(getSelectionText()).slice(0, MAX_SELECTION);
+    const rawSelection = getSelectionText();
+    const selection = normalizeText(rawSelection).slice(0, MAX_SELECTION);
+    // Keep a source-preserving copy for explicit read-aloud requests. The
+    // normalized selection remains the better input for explanations.
+    const selectionVerbatim = rawSelection.slice(0, MAX_SELECTION);
     const visibleText = normalizeText(collectVisibleText()).slice(0, MAX_VISIBLE_TEXT);
     const main = pickMainElement();
     const pageText = truncateMiddle(normalizeText(safeInnerText(main)), MAX_PAGE_TEXT);
@@ -81,6 +85,7 @@
       title: document.title || "",
       url,
       selection,
+      selectionVerbatim,
       visibleText,
       pageText,
       docKind,
