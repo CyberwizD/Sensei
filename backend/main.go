@@ -36,14 +36,15 @@ const (
 )
 
 type contextPayload struct {
-	Source      string   `json:"source"`
-	Title       string   `json:"title"`
-	URL         string   `json:"url"`
-	Selection   string   `json:"selection"`
-	VisibleText string   `json:"visibleText"`
-	PageText    string   `json:"pageText"`
-	DocKind     string   `json:"docKind"`
-	Headings    []string `json:"headings"`
+	Source            string   `json:"source"`
+	Title             string   `json:"title"`
+	URL               string   `json:"url"`
+	Selection         string   `json:"selection"`
+	SelectionVerbatim string   `json:"selectionVerbatim"`
+	VisibleText       string   `json:"visibleText"`
+	PageText          string   `json:"pageText"`
+	DocKind           string   `json:"docKind"`
+	Headings          []string `json:"headings"`
 }
 
 type turn struct {
@@ -196,6 +197,7 @@ func handleTurn(w http.ResponseWriter, r *http.Request, delay time.Duration) {
 	}
 
 	contextRunes := utf8.RuneCountInString(req.Context.Selection) +
+		utf8.RuneCountInString(req.Context.SelectionVerbatim) +
 		utf8.RuneCountInString(req.Context.VisibleText) +
 		utf8.RuneCountInString(req.Context.PageText)
 	if contextRunes > maxContextRunes {
@@ -220,6 +222,10 @@ func handleTurn(w http.ResponseWriter, r *http.Request, delay time.Duration) {
 	)
 
 	reply := buildReply(&req)
+	responseMode := "explain"
+	if wantsVerbatim(&req) {
+		responseMode = "verbatim"
+	}
 	started := time.Now()
 
 	w.Header().Set("Content-Type", "text/event-stream; charset=utf-8")
@@ -242,14 +248,15 @@ func handleTurn(w http.ResponseWriter, r *http.Request, delay time.Duration) {
 		"image":        req.Image != "",
 		"imageKB":      len(req.Image) * 3 / 4 / 1024,
 		"contextChars": contextRunes,
+		"responseMode": responseMode,
 		"startedAt":    started.UTC().Format(time.RFC3339Nano),
 	})
 	if err != nil {
 		return
 	}
 
-	words := strings.Fields(reply)
-	if len(words) == 0 {
+	chunks := chunkText(reply, 24)
+	if len(chunks) == 0 {
 		_ = stream.send("error", map[string]string{
 			"code":    "empty_reply",
 			"message": "Mock reply generator produced no text.",
@@ -260,7 +267,7 @@ func handleTurn(w http.ResponseWriter, r *http.Request, delay time.Duration) {
 	ticker := time.NewTicker(delay)
 	defer ticker.Stop()
 
-	for index := 0; index < len(words); index += 3 {
+	for _, chunk := range chunks {
 		select {
 		case <-r.Context().Done():
 			log.Printf("turn %s aborted by client", shortID(req.TurnID))
@@ -268,11 +275,6 @@ func handleTurn(w http.ResponseWriter, r *http.Request, delay time.Duration) {
 		case <-ticker.C:
 		}
 
-		end := index + 3
-		if end > len(words) {
-			end = len(words)
-		}
-		chunk := strings.Join(words[index:end], " ") + " "
 		if err := stream.send("delta", map[string]string{"text": chunk}); err != nil {
 			return
 		}
@@ -289,6 +291,22 @@ func handleTurn(w http.ResponseWriter, r *http.Request, delay time.Duration) {
 	}); err != nil {
 		return
 	}
+}
+
+func chunkText(text string, maxRunes int) []string {
+	if maxRunes < 1 || strings.TrimSpace(text) == "" {
+		return nil
+	}
+	runes := []rune(text)
+	chunks := make([]string, 0, (len(runes)+maxRunes-1)/maxRunes)
+	for start := 0; start < len(runes); start += maxRunes {
+		end := start + maxRunes
+		if end > len(runes) {
+			end = len(runes)
+		}
+		chunks = append(chunks, string(runes[start:end]))
+	}
+	return chunks
 }
 
 type sseWriter struct {
@@ -312,10 +330,13 @@ func buildReply(req *turnRequest) string {
 	content := firstContent(&req.Context)
 
 	if wantsVerbatim(req) {
+		if req.Context.SelectionVerbatim != "" {
+			content = req.Context.SelectionVerbatim
+		}
 		if content == "" {
 			return "I don't have a passage to read yet. Select the text on the page, or turn on Watch window and share the document, then ask me again."
 		}
-		return "Sure — reading it out loud. " + truncateRunes(content, 1400)
+		return truncateRunes(content, 1400)
 	}
 
 	if content == "" && req.Image == "" {
