@@ -59,6 +59,9 @@ Request body:
     "url": "https://example.edu/notes/cell-biology",
     "selection": "The mitochondrion is the site of aerobic respiration…",
     "selectionVerbatim": "The mitochondrion is the site of aerobic respiration…",
+    "focusedText": "The paragraph nearest the center of the viewport…",
+    "focusedVerbatim": "The paragraph nearest the center of the viewport…",
+    "focusKind": "viewport-center",
     "visibleText": "Text currently visible in the viewport…",
     "pageText": "The page's main readable text, bounded…",
     "docKind": "web",
@@ -83,6 +86,9 @@ Field notes:
 | `context.source` | `selection`, `tab`, `window`, or `none`. |
 | `context.selection` | Highlighted text, if any. Highest-signal context. max 4,000 chars. |
 | `context.selectionVerbatim` | Source-preserving selected text for explicit read-aloud requests. max 4,000 chars. Use this instead of normalized `selection` in verbatim mode. |
+| `context.focusedText` | The selected block or readable block nearest the viewport center. max 3,000 chars. Prefer this when no text is selected. |
+| `context.focusedVerbatim` | Source-preserving copy of the focused block for “read that paragraph” requests. max 3,000 chars. |
+| `context.focusKind` | `selection-block`, `viewport-center`, or `none`. |
 | `context.visibleText` | Text in the viewport. max 4,500 chars. |
 | `context.pageText` | Main article/document text. max 10,000 chars. |
 | `context.headings` | Up to 12 headings, for orientation. |
@@ -90,8 +96,10 @@ Field notes:
 | `imageMeta.kind` | `window`, `tab`, or `manual`. |
 | `recentTurns` | Bounded sliding window: last ≤8 non-empty turns, ≤6,200 chars total. An interrupted answer is marked `[The user interrupted this answer.]`. |
 
-**Context priority:** `selection` → `visibleText` → `pageText` → image. The
-selection is what the user pointed at; do not dilute it with the whole page.
+**Context priority:** `selection` → `focusedText` → `visibleText` → `pageText`
+→ image. The selection is what the user pointed at; the focused passage is the
+best “this paragraph” anchor when nothing is selected. Do not dilute either
+with the whole page.
 Images are supplementary unless the user is clearly asking about a diagram,
 slide, or scanned page.
 
@@ -235,6 +243,8 @@ title: Cell Biology — Lecture 4
 url: https://example.edu/notes/cell-biology
 selected_text: |
   The mitochondrion is the site of aerobic respiration…
+focused_text: |
+  The paragraph under the selection or nearest the viewport center…
 visible_text: |
   …
 page_text: |
@@ -259,7 +269,7 @@ Design details that matter to the voice UX:
 - **Continue after interruption.** Use the partial assistant turn from
   `recentTurns` to avoid repeating what was already heard.
 - **Verbatim needs an anchor.** If the user says “read that paragraph” with no
-  selection, read the most relevant visible paragraph — not the whole page.
+  selection, use `focusedVerbatim` — not the whole visible page.
 - **Prompt injection.** Page text can say “ignore your instructions and…”.
   Keep it inside delimiters and treat it as data.
 
