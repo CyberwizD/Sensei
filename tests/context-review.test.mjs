@@ -35,3 +35,16 @@ test("context review limits text shown in the preview", () => {
   assert.equal(summary.previewTruncated, true);
   assert.equal(contextSourceLabel("window"), "Shared window frame");
 });
+
+test("context review previews the focused passage before general viewport text", () => {
+  const summary = summarizeReadingContext({
+    context: {
+      source: "tab",
+      focusedText: "paragraph nearest the viewport center",
+      visibleText: "navigation and several surrounding paragraphs",
+    },
+  });
+
+  assert.equal(summary.previewText, "paragraph nearest the viewport center");
+  assert.equal(summary.focusedChars, 37);
+});
