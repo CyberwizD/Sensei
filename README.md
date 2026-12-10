@@ -38,6 +38,8 @@ model, keys, budgets) is the next piece and belongs behind the same contract in
   - manual **Snapshot**,
   - **Watch window** via `getDisplayMedia` for PowerPoint, Word, an external PDF
     viewer, or another app — a fresh frame is attached to each question.
+- **Context transparency**: the first question shows exactly which text/frame
+  will be sent, and the context chip can reopen that preview at any time.
 - **Short session memory**: last 8 turns / ~6.2k chars, bounded and persisted
   only in `chrome.storage.session` for the current browser session.
 - **Cost-aware client**: hard context caps, bounded history, images only on
@@ -106,6 +108,7 @@ speak, and accept an interrupt.
 | `Watch window` | Share an external window; each question captures a fresh frame. |
 | `Snapshot` | Attach the current tab or shared-window frame to the next question. |
 | Settings gear | Backend URL/token, voice, rate, language, barge-in, context behavior. |
+| Context chip | Preview the text and optional frame Sensei would send with a question. |
 | New session (↻) | Clear transcript and short-term memory. |
 
 Customize Chrome shortcuts at `chrome://extensions/shortcuts`.
