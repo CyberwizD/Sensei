@@ -81,6 +81,7 @@ async function init() {
   speaker = new SpeechOutput({
     onStart: handleSpeechStart,
     onEnd: handleSpeechEnd,
+    onSentenceEnd: handleSentenceSpoken,
     onError: (code) =>
       showNotice(`Speech playback failed (${code}). The text is still in the transcript.`, {
         kind: "warn",
@@ -597,7 +598,28 @@ async function collectReadingContext() {
   let imageLabel = manualAttachment?.label || "Attached frame";
   let imageKind = manualAttachment ? "manual" : null;
 
-  if (capture.active) {
+  if (manualAttachment?.source === "window") {
+    return {
+      context: {
+        source: "window",
+        title: manualAttachment.title || "Shared window",
+        url: "",
+        selection: "",
+        selectionVerbatim: "",
+        visibleText: "",
+        pageText: "",
+        docKind: "window",
+        headings: [],
+      },
+      image,
+      imageLabel,
+      imageKind,
+    };
+  }
+
+  // A manual snapshot freezes the user's chosen moment. Only grab a fresh
+  // Watch-window frame when there is no manual attachment waiting.
+  if (capture.active && !manualAttachment) {
     try {
       const frame = await capture.grabFrame();
       return {
@@ -606,6 +628,7 @@ async function collectReadingContext() {
           title: frame.label || "Shared window",
           url: "",
           selection: "",
+          selectionVerbatim: "",
           visibleText: "",
           pageText: "",
           docKind: "window",
@@ -631,6 +654,7 @@ async function collectReadingContext() {
     title: tab?.title || "",
     url: tab?.url || "",
     selection: "",
+    selectionVerbatim: "",
     visibleText: "",
     pageText: "",
     docKind: guessDocKind(tab?.url || ""),
@@ -645,6 +669,7 @@ async function collectReadingContext() {
         title: page.title || tab.title || "",
         url: page.url || tab.url || "",
         selection: page.selection || "",
+        selectionVerbatim: page.selectionVerbatim || "",
         visibleText: page.visibleText || "",
         pageText: page.pageText || "",
         docKind: page.docKind || context.docKind,
@@ -703,19 +728,25 @@ async function takeSnapshot() {
   try {
     let dataUrl;
     let label;
+    let source;
+    let title;
 
     if (capture.active) {
       const frame = await capture.grabFrame();
       dataUrl = frame.dataUrl;
       label = `External window · ${compact(frame.label, 34)}`;
+      source = "window";
+      title = frame.label || "Shared window";
     } else {
       const tab = (await getActiveTab()) || activeTab;
       if (!tab || tab.id == null) throw new Error("No active tab to capture.");
       dataUrl = await captureVisibleTab(tab.windowId);
       label = `Page · ${compact(tab.title || "active tab", 30)}`;
+      source = "tab";
+      title = tab.title || "Active tab";
     }
 
-    manualAttachment = { dataUrl, label };
+    manualAttachment = { dataUrl, label, source, title };
     setAttachmentPreview(dataUrl, label, "Sent with your next question");
     showNotice("Frame attached. Ask your question whenever you're ready.", {
       kind: "info",
@@ -1025,6 +1056,11 @@ function handleSpeechStart() {
   void startBargeListening();
 }
 
+function handleSentenceSpoken(sentence) {
+  if (!currentTurn || currentTurn.aborted) return;
+  currentTurn.spokenText = mergeTranscript(currentTurn.spokenText, sentence);
+}
+
 function handleSpeechEnd() {
   if (currentTurn) {
     currentTurn.audioDone = true;
@@ -1070,6 +1106,7 @@ async function ask(rawText, { source = "typed" } = {}) {
     userMessage,
     assistantMessage: null,
     text: "",
+    spokenText: "",
     done: false,
     finalized: false,
     aborted: false,
@@ -1084,6 +1121,7 @@ async function ask(rawText, { source = "typed" } = {}) {
       title: activeTab?.title || "",
       url: activeTab?.url || "",
       selection: "",
+      selectionVerbatim: "",
       visibleText: "",
       pageText: "",
       docKind: guessDocKind(activeTab?.url || ""),
@@ -1153,6 +1191,7 @@ async function ask(rawText, { source = "typed" } = {}) {
       onMeta: (meta) => {
         if (turn.aborted) return;
         turn.meta = meta;
+        speaker.setResponseMode(meta?.responseMode);
         if (meta?.mock && !mockNoticeShown) {
           mockNoticeShown = true;
           showNotice(
@@ -1244,6 +1283,7 @@ function handleTurnError(turn, error) {
       const updated = store.update(message.id, {
         content: partial,
         interrupted: true,
+        spokenContent: turn.spokenText,
         streaming: false,
       });
       if (updated) refreshMessageNode(updated);
@@ -1319,6 +1359,7 @@ function interruptTurn({ keepMic = false, quiet = false } = {}) {
         const updated = store.update(message.id, {
           content,
           interrupted: true,
+          spokenContent: turn.spokenText,
           streaming: false,
         });
         if (updated) refreshMessageNode(updated);
