@@ -5,7 +5,8 @@ only when asked**.
 
 Sensei sits beside notes, slides, PDFs, and articles on a PC. You can ask about
 what you are looking at, interrupt it mid-sentence, and keep moving without
-uploading files or switching apps.
+manually uploading files or switching apps. Extracted text and optional frames
+are sent to the backend configured in Settings for each question.
 
 This repository contains the complete Manifest V3 extension plus a **mock Go
 backend** that implements the streaming contract. The production backend (real
