@@ -69,6 +69,10 @@ export async function readActiveTabContext(existingTab = null) {
       title: response.title || base.title,
       url: response.url || base.url,
       selection: String(response.selection || "").slice(0, LIMITS.maxSelection),
+      selectionVerbatim: String(response.selectionVerbatim || "").slice(
+        0,
+        LIMITS.maxSelection,
+      ),
       visibleText: String(response.visibleText || "").slice(0, LIMITS.maxVisibleText),
       pageText: String(response.pageText || "").slice(0, LIMITS.maxPageText),
       docKind: response.docKind || base.docKind,
