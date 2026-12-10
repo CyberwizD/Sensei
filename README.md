@@ -31,6 +31,7 @@ model, keys, budgets) is the next piece and belongs behind the same contract in
   listening.
 - **Context capture**:
   - selection (highest priority),
+  - paragraph/block under the selection or nearest the viewport center,
   - visible viewport text,
   - main page text,
   - automatic JPEG snapshot when a page has no readable text (PDFs, scans,
@@ -122,6 +123,7 @@ For every turn the extension assembles a bounded request:
 1. **Shared window** if `Watch window` is on → fresh JPEG frame, no page text.
 2. Otherwise, if **Use active page text** is enabled:
    - `selection` (what you highlighted),
+   - `focusedText` (the selected block or paragraph nearest the viewport center),
    - `visibleText` (what is on screen),
    - `pageText` (main readable content, bounded to 10k chars).
 3. If the page has almost no readable text and **Snapshot pages without
