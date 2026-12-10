@@ -823,6 +823,96 @@ kbd {
   max-height: inherit;
 }
 
+.context-review-body {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  max-height: inherit;
+  padding: 18px;
+  overflow-y: auto;
+}
+
+.context-intro {
+  margin: 5px 0 0;
+  color: var(--muted);
+  font-size: 11px;
+  line-height: 1.45;
+}
+
+.context-summary {
+  display: grid;
+  gap: 7px;
+  margin: 0;
+  padding: 10px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--bg);
+}
+
+.context-summary > div {
+  display: grid;
+  grid-template-columns: 58px minmax(0, 1fr);
+  gap: 8px;
+  font-size: 11px;
+}
+
+.context-summary dt {
+  color: var(--faint);
+}
+
+.context-summary dd {
+  min-width: 0;
+  margin: 0;
+  overflow-wrap: anywhere;
+  color: var(--text-soft);
+}
+
+.context-preview-block {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.context-preview-block > strong {
+  color: var(--text-soft);
+  font-size: 11px;
+}
+
+.context-preview-block pre {
+  max-height: 150px;
+  margin: 0;
+  padding: 9px;
+  overflow: auto;
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  background: var(--bg);
+  color: var(--muted);
+  font-family: inherit;
+  font-size: 10.5px;
+  line-height: 1.5;
+  white-space: pre-wrap;
+}
+
+.context-preview-block img {
+  width: 100%;
+  max-height: 190px;
+  object-fit: contain;
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  background: var(--bg);
+}
+
+.context-privacy {
+  margin: 0;
+  color: var(--faint);
+  font-size: 10.5px;
+  line-height: 1.5;
+}
+
+.check.compact {
+  padding: 8px 9px;
+}
+
 .settings-head {
   display: flex;
   align-items: center;
