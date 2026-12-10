@@ -7,6 +7,7 @@ export const DEFAULT_SETTINGS = Object.freeze({
   voiceBargeIn: true,
   autoContext: true,
   autoFrame: true,
+  contextDisclosureAccepted: false,
 });
 
 const SETTINGS_KEY = "senseiSettings";
@@ -27,6 +28,7 @@ export async function loadSettings() {
       voiceBargeIn: Boolean(merged.voiceBargeIn),
       autoContext: Boolean(merged.autoContext),
       autoFrame: Boolean(merged.autoFrame),
+      contextDisclosureAccepted: Boolean(merged.contextDisclosureAccepted),
     };
   } catch {
     return { ...DEFAULT_SETTINGS };
@@ -43,6 +45,7 @@ export async function saveSettings(settings) {
     voiceBargeIn: Boolean(settings.voiceBargeIn),
     autoContext: Boolean(settings.autoContext),
     autoFrame: Boolean(settings.autoFrame),
+    contextDisclosureAccepted: Boolean(settings.contextDisclosureAccepted),
   };
   await chrome.storage.local.set({ [SETTINGS_KEY]: payload });
   return payload;
