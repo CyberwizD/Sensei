@@ -41,6 +41,9 @@ export class SessionStore {
             content: message.content,
             at: Number(message.at) || Date.now(),
             interrupted: Boolean(message.interrupted),
+            ...(typeof message.spokenContent === "string"
+              ? { spokenContent: message.spokenContent }
+              : {}),
             error: Boolean(message.error),
           }));
       }
@@ -94,7 +97,12 @@ export class SessionStore {
 
     for (let index = usable.length - 1; index >= 0 && turns.length < maxTurns; index -= 1) {
       const message = usable[index];
-      let content = message.content.trim();
+      let content =
+        message.interrupted && typeof message.spokenContent === "string"
+          ? message.spokenContent.trim()
+          : message.content.trim();
+      // Do not tell the model the user heard queued audio that never played.
+      if (!content) continue;
       if (message.interrupted) content = `${content}\n[The user interrupted this answer.]`;
       if (content.length > 1400) content = `${content.slice(0, 1400)}…`;
       if (totalChars + content.length > maxChars) break;
@@ -111,14 +119,17 @@ export class SessionStore {
       await chrome.storage.session.set({
         [STORAGE_KEY]: {
           sessionId: this.sessionId,
-          messages: this.messages.map(({ id, role, content, at, interrupted, error }) => ({
-            id,
-            role,
-            content,
-            at,
-            interrupted: Boolean(interrupted),
-            error: Boolean(error),
-          })),
+          messages: this.messages.map(
+            ({ id, role, content, at, interrupted, spokenContent, error }) => ({
+              id,
+              role,
+              content,
+              at,
+              interrupted: Boolean(interrupted),
+              ...(typeof spokenContent === "string" ? { spokenContent } : {}),
+              error: Boolean(error),
+            }),
+          ),
         },
       });
     } catch {
