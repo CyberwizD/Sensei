@@ -73,6 +73,12 @@ export async function readActiveTabContext(existingTab = null) {
         0,
         LIMITS.maxSelection,
       ),
+      focusedText: String(response.focusedText || "").slice(0, LIMITS.maxFocusedText),
+      focusedVerbatim: String(response.focusedVerbatim || "").slice(
+        0,
+        LIMITS.maxFocusedText,
+      ),
+      focusKind: String(response.focusKind || "none"),
       visibleText: String(response.visibleText || "").slice(0, LIMITS.maxVisibleText),
       pageText: String(response.pageText || "").slice(0, LIMITS.maxPageText),
       docKind: response.docKind || base.docKind,
