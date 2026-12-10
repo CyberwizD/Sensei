@@ -84,6 +84,28 @@ export function sanitizeForSpeech(text) {
   return value;
 }
 
+export function sanitizeVerbatimForSpeech(text) {
+  return String(text || "")
+    .replace(/[\u200b-\u200d\ufeff]/g, "")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+/**
+ * Clean one streamed chunk without inventing or deleting a word boundary.
+ * Model providers may split a token anywhere ("mito" + "chondria"), while
+ * other chunks carry the separating space themselves ("Hello " + "world").
+ */
+export function sanitizeSpeechChunk(text, { verbatim = false } = {}) {
+  const raw = String(text || "");
+  if (!raw) return "";
+  const leadingSpace = /^\s/.test(raw);
+  const trailingSpace = /\s$/.test(raw);
+  const clean = verbatim ? sanitizeVerbatimForSpeech(raw) : sanitizeForSpeech(raw);
+  if (!clean) return leadingSpace || trailingSpace ? " " : "";
+  return `${leadingSpace ? " " : ""}${clean}${trailingSpace ? " " : ""}`;
+}
+
 /**
  * Split streamed text into speakable sentences without waiting for the whole
  * answer. Returns complete sentences plus the trailing unfinished fragment.
@@ -134,7 +156,7 @@ export function takeSentences(input) {
 }
 
 export class SpeechOutput {
-  constructor({ onStart, onEnd, onError, onVoicesChanged } = {}) {
+  constructor({ onStart, onEnd, onSentenceEnd, onError, onVoicesChanged } = {}) {
     this.synth =
       typeof window !== "undefined" && "speechSynthesis" in window
         ? window.speechSynthesis
@@ -149,9 +171,11 @@ export class SpeechOutput {
     this.cancelled = false;
     this.completed = true;
     this.recentText = "";
+    this.verbatim = false;
 
     this.onStart = onStart;
     this.onEnd = onEnd;
+    this.onSentenceEnd = onSentenceEnd;
     this.onError = onError;
     this.onVoicesChanged = onVoicesChanged;
 
@@ -228,6 +252,10 @@ export class SpeechOutput {
     if (typeof voiceURI === "string") this.voiceURI = voiceURI;
   }
 
+  setResponseMode(mode) {
+    this.verbatim = mode === "verbatim";
+  }
+
   begin() {
     this.cancelled = false;
     this.completed = false;
@@ -236,6 +264,7 @@ export class SpeechOutput {
     this.active = false;
     this.started = false;
     this.recentText = "";
+    this.verbatim = false;
     if (this.synth) {
       try {
         this.synth.cancel();
@@ -247,11 +276,9 @@ export class SpeechOutput {
 
   enqueue(delta) {
     if (!this.synth || this.cancelled) return;
-    const cleaned = sanitizeForSpeech(delta);
+    const cleaned = sanitizeSpeechChunk(delta, { verbatim: this.verbatim });
     if (!cleaned) return;
-
-    const separator = this.buffer && !this.buffer.endsWith(" ") ? " " : "";
-    this.buffer += separator + cleaned;
+    this.buffer += cleaned;
 
     const { sentences, rest } = takeSentences(this.buffer);
     this.buffer = rest;
@@ -260,7 +287,9 @@ export class SpeechOutput {
 
   flush() {
     if (!this.synth || this.cancelled) return;
-    const remainder = sanitizeForSpeech(this.buffer);
+    const remainder = this.verbatim
+      ? sanitizeVerbatimForSpeech(this.buffer)
+      : sanitizeForSpeech(this.buffer);
     this.buffer = "";
     if (remainder) this.pushSentence(remainder);
   }
@@ -315,6 +344,7 @@ export class SpeechOutput {
 
     utterance.onend = () => {
       if (this.cancelled) return;
+      this.onSentenceEnd?.(text);
       this.speakNext();
     };
 
