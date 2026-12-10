@@ -89,6 +89,7 @@ export const LIMITS = Object.freeze({
   maxPageText: 10000,
   maxVisibleText: 4500,
   maxSelection: 4000,
+  maxFocusedText: 3000,
   maxRecentTurns: 8,
   maxRecentChars: 6200,
   maxUtteranceChars: 2000,
