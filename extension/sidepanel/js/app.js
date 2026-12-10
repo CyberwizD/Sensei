@@ -27,6 +27,7 @@ import {
   readActiveTabContext,
 } from "./context.js";
 import { BackendError, checkHealth, streamTurn } from "./api.js";
+import { contextSourceLabel, summarizeReadingContext } from "./context-review.js";
 
 const STATE_LABELS = {
   idle: "Idle",
@@ -168,6 +169,22 @@ function cacheElements() {
     "testBackendBtn",
     "healthStatus",
     "clearSessionBtn",
+    "contextDialog",
+    "contextDialogTitle",
+    "contextDialogIntro",
+    "closeContextBtn",
+    "contextSource",
+    "contextTitle",
+    "contextTextSize",
+    "contextImageStatus",
+    "contextTextPreviewWrap",
+    "contextTextPreview",
+    "contextImagePreviewWrap",
+    "contextImagePreview",
+    "rememberContextWrap",
+    "rememberContextConsent",
+    "cancelContextBtn",
+    "approveContextBtn",
     "captureVideo",
   ];
 
@@ -191,6 +208,12 @@ function bindEvents() {
   });
   els.clearAttachment.addEventListener("click", clearManualAttachment);
   els.noticeClose.addEventListener("click", hideNotice);
+  els.contextChip.addEventListener("click", () => {
+    void inspectReadingContext();
+  });
+  els.closeContextBtn.addEventListener("click", () => els.contextDialog.close("cancel"));
+  els.cancelContextBtn.addEventListener("click", () => els.contextDialog.close("cancel"));
+  els.approveContextBtn.addEventListener("click", () => els.contextDialog.close("approve"));
 
   els.composer.addEventListener("submit", (event) => {
     event.preventDefault();
@@ -337,6 +360,65 @@ function setContextChipFromCollection({ context, image, imageLabel }) {
   updateContextChip("No page text", context?.title || "No readable page text was found.");
 }
 
+async function inspectReadingContext() {
+  if (els.contextDialog.open) return;
+  try {
+    const collected = currentTurn?.collected || (await collectReadingContext());
+    await showContextReview(collected, { consent: false });
+  } catch (error) {
+    showNotice(
+      `Couldn't inspect the reading context (${error instanceof Error ? error.message : String(error)}).`,
+      { kind: "warn", ttl: 5000 },
+    );
+  }
+}
+
+function showContextReview(collected, { consent = false } = {}) {
+  const summary = summarizeReadingContext(collected);
+  els.contextDialogTitle.textContent = consent ? "Before Sensei sends context" : "Reading context";
+  els.contextDialogIntro.textContent = consent
+    ? "Review what will accompany this question. Nothing is sent until you continue."
+    : "This is what Sensei would use for a question right now.";
+  els.contextSource.textContent = contextSourceLabel(summary.source);
+  els.contextTitle.textContent = summary.title;
+  els.contextTextSize.textContent = summary.totalTextChars
+    ? `${formatNumber(summary.totalTextChars)} characters total` +
+      (summary.selectionChars ? ` · ${formatNumber(summary.selectionChars)} selected` : "")
+    : "No readable text";
+  els.contextImageStatus.textContent = summary.hasImage ? summary.imageLabel : "No frame";
+
+  els.contextTextPreviewWrap.hidden = !summary.previewText;
+  els.contextTextPreview.textContent = summary.previewText
+    ? `${summary.previewText}${summary.previewTruncated ? "\n…" : ""}`
+    : "";
+  els.contextImagePreviewWrap.hidden = !summary.hasImage;
+  if (summary.hasImage) {
+    els.contextImagePreview.src = collected.image;
+  } else {
+    els.contextImagePreview.removeAttribute("src");
+  }
+
+  els.rememberContextWrap.hidden = !consent;
+  els.rememberContextConsent.checked = true;
+  els.cancelContextBtn.hidden = !consent;
+  els.approveContextBtn.textContent = consent ? "Continue and send" : "Done";
+  els.contextDialog.returnValue = "";
+  els.contextDialog.showModal();
+
+  return new Promise((resolve) => {
+    els.contextDialog.addEventListener(
+      "close",
+      () => {
+        resolve({
+          approved: !consent || els.contextDialog.returnValue === "approve",
+          remember: consent && els.rememberContextConsent.checked,
+        });
+      },
+      { once: true },
+    );
+  });
+}
+
 function updateWatchUI(active) {
   els.watchBtn.setAttribute("aria-pressed", String(active));
   els.watchLabel.textContent = active ? "Watching" : "Watch window";
@@ -399,6 +481,7 @@ async function saveSettingsFromForm() {
       voiceBargeIn: els.voiceBargeIn.checked,
       autoContext: els.autoContext.checked,
       autoFrame: els.autoFrame.checked,
+      contextDisclosureAccepted: settings.contextDisclosureAccepted,
     });
 
     settings = next;
@@ -1084,6 +1167,7 @@ async function ask(rawText, { source = "typed" } = {}) {
   const utterance = String(rawText || "").trim().slice(0, LIMITS.maxUtteranceChars);
   if (!utterance) return;
 
+  if (els.contextDialog.open) els.contextDialog.close("cancel");
   if (currentTurn) interruptTurn({ keepMic: false, quiet: true });
   clearTimeout(submitTimer);
   if (mic.active) mic.stop();
@@ -1139,6 +1223,24 @@ async function ask(rawText, { source = "typed" } = {}) {
   }
 
   if (turn.aborted || currentTurn !== turn) return;
+  turn.collected = collected;
+
+  if (!settings.contextDisclosureAccepted) {
+    const review = await showContextReview(collected, { consent: true });
+    if (turn.aborted || currentTurn !== turn) return;
+    if (!review.approved) {
+      cancelPreparedTurn(turn);
+      return;
+    }
+    if (review.remember) {
+      settings = { ...settings, contextDisclosureAccepted: true };
+      try {
+        settings = await saveSettings(settings);
+      } catch {
+        // Consent still applies for this panel session if storage is unavailable.
+      }
+    }
+  }
 
   // A manual snapshot is consumed by this turn; its preview stays visible
   // until the answer finishes so the user can see what Sensei looked at.
@@ -1226,6 +1328,19 @@ async function ask(rawText, { source = "typed" } = {}) {
     if (turn.aborted || error?.name === "AbortError") return;
     handleTurnError(turn, error);
   }
+}
+
+function cancelPreparedTurn(turn) {
+  if (!turn || currentTurn !== turn) return;
+  turn.aborted = true;
+  turn.finalized = true;
+  currentTurn = null;
+  store.remove(turn.userMessage.id);
+  removeMessageNode(turn.userMessage.id);
+  store.persist();
+  if (!els.textInput.value.trim()) els.textInput.value = turn.utterance;
+  setState("idle");
+  els.textInput.focus();
 }
 
 function maybeFinalizeTurn(turn) {
@@ -1425,6 +1540,11 @@ async function handleStop() {
 
 function handleKeyDown(event) {
   if (event.key === "Escape") {
+    if (els.contextDialog.open) {
+      event.preventDefault();
+      els.contextDialog.close("cancel");
+      return;
+    }
     if (els.settingsDialog.open) {
       els.settingsDialog.close();
       return;
@@ -1439,7 +1559,7 @@ function handleKeyDown(event) {
   if (event.code !== "Space" || event.repeat || event.metaKey || event.ctrlKey || event.altKey) {
     return;
   }
-  if (els.settingsDialog.open) return;
+  if (els.settingsDialog.open || els.contextDialog.open) return;
   if (isInteractiveTarget(event.target)) return;
 
   event.preventDefault();
