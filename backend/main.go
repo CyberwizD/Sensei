@@ -41,6 +41,9 @@ type contextPayload struct {
 	URL               string   `json:"url"`
 	Selection         string   `json:"selection"`
 	SelectionVerbatim string   `json:"selectionVerbatim"`
+	FocusedText       string   `json:"focusedText"`
+	FocusedVerbatim   string   `json:"focusedVerbatim"`
+	FocusKind         string   `json:"focusKind"`
 	VisibleText       string   `json:"visibleText"`
 	PageText          string   `json:"pageText"`
 	DocKind           string   `json:"docKind"`
@@ -198,6 +201,8 @@ func handleTurn(w http.ResponseWriter, r *http.Request, delay time.Duration) {
 
 	contextRunes := utf8.RuneCountInString(req.Context.Selection) +
 		utf8.RuneCountInString(req.Context.SelectionVerbatim) +
+		utf8.RuneCountInString(req.Context.FocusedText) +
+		utf8.RuneCountInString(req.Context.FocusedVerbatim) +
 		utf8.RuneCountInString(req.Context.VisibleText) +
 		utf8.RuneCountInString(req.Context.PageText)
 	if contextRunes > maxContextRunes {
@@ -332,6 +337,8 @@ func buildReply(req *turnRequest) string {
 	if wantsVerbatim(req) {
 		if req.Context.SelectionVerbatim != "" {
 			content = req.Context.SelectionVerbatim
+		} else if req.Context.FocusedVerbatim != "" {
+			content = req.Context.FocusedVerbatim
 		}
 		if content == "" {
 			return "I don't have a passage to read yet. Select the text on the page, or turn on Watch window and share the document, then ask me again."
@@ -352,6 +359,8 @@ func buildReply(req *turnRequest) string {
 	if content != "" {
 		if req.Context.Selection != "" {
 			parts.WriteString("Focusing on what you selected: ")
+		} else if req.Context.FocusedText != "" {
+			parts.WriteString("Focusing on the passage in view: ")
 		} else if req.Context.Title != "" {
 			parts.WriteString("From “")
 			parts.WriteString(truncateRunes(req.Context.Title, 90))
@@ -390,7 +399,7 @@ func wantsVerbatim(req *turnRequest) bool {
 }
 
 func firstContent(ctx *contextPayload) string {
-	for _, value := range []string{ctx.Selection, ctx.VisibleText, ctx.PageText} {
+	for _, value := range []string{ctx.Selection, ctx.FocusedText, ctx.VisibleText, ctx.PageText} {
 		value = strings.Join(strings.Fields(value), " ")
 		if value != "" {
 			return value
