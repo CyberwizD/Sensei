@@ -8,6 +8,8 @@ import {
   isInterruptOnly,
   looksLikeEcho,
   sanitizeForSpeech,
+  sanitizeSpeechChunk,
+  sanitizeVerbatimForSpeech,
   speechRecognitionNetworkMessage,
   takeSentences,
   wordTokens,
@@ -45,6 +47,24 @@ test("sanitizeForSpeech removes markdown noise and URLs", () => {
     "## Heading\n**Bold** and _italic_ [link](https://example.com) `code` https://example.org",
   );
   assert.equal(value, "Heading Bold and italic link code");
+});
+
+test("streamed speech chunks preserve provider word boundaries", () => {
+  assert.equal(
+    sanitizeSpeechChunk("The mito") + sanitizeSpeechChunk("chondria works. "),
+    "The mitochondria works. ",
+  );
+  assert.equal(
+    sanitizeSpeechChunk("Hello ") + sanitizeSpeechChunk("world."),
+    "Hello world.",
+  );
+});
+
+test("verbatim speech keeps source markers and URLs", () => {
+  assert.equal(
+    sanitizeVerbatimForSpeech("**Read** https://example.com\nexactly"),
+    "**Read** https://example.com exactly",
+  );
 });
 
 test("wordTokens normalizes punctuation, accents, and contractions", () => {
