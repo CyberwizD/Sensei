@@ -3,6 +3,7 @@
  *
  * Extracts a bounded snapshot of the page the user is reading:
  *   - current selection (highest-signal context)
+ *   - the paragraph/block under the selection or nearest the viewport center
  *   - text visible in the viewport
  *   - the main readable text of the document
  *   - lightweight metadata
@@ -19,6 +20,7 @@
   const MAX_PAGE_TEXT = 10000;
   const MAX_VISIBLE_TEXT = 4500;
   const MAX_SELECTION = 4000;
+  const MAX_FOCUSED_TEXT = 3000;
   const MAX_HEADINGS = 12;
 
   const SKIP_TAGS = new Set([
@@ -56,6 +58,11 @@
     "td", "th", "dd", "dt", "figcaption", "div", "section", "article",
   ].join(",");
 
+  const FOCUS_SELECTOR = [
+    "p", "li", "blockquote", "pre", "figcaption", "td", "th", "dd", "dt",
+    "h1", "h2", "h3", "h4", "h5", "h6",
+  ].join(",");
+
   chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
     if (!message || message.type !== "SENSEI_READ_CONTEXT") return;
     try {
@@ -76,6 +83,7 @@
     // Keep a source-preserving copy for explicit read-aloud requests. The
     // normalized selection remains the better input for explanations.
     const selectionVerbatim = rawSelection.slice(0, MAX_SELECTION);
+    const focused = collectFocusedPassage();
     const visibleText = normalizeText(collectVisibleText()).slice(0, MAX_VISIBLE_TEXT);
     const main = pickMainElement();
     const pageText = truncateMiddle(normalizeText(safeInnerText(main)), MAX_PAGE_TEXT);
@@ -86,6 +94,9 @@
       url,
       selection,
       selectionVerbatim,
+      focusedText: focused.text,
+      focusedVerbatim: focused.verbatim,
+      focusKind: focused.kind,
       visibleText,
       pageText,
       docKind,
@@ -103,6 +114,81 @@
     } catch {
       return "";
     }
+  }
+
+  function collectFocusedPassage() {
+    const selectedBlock = selectedReadingBlock();
+    if (selectedBlock) return passageFromElement(selectedBlock, "selection-block");
+    if (!document.body) return emptyPassage();
+
+    const viewportHeight = window.innerHeight || 800;
+    const viewportCenter = viewportHeight / 2;
+    let best = null;
+    let bestScore = Number.POSITIVE_INFINITY;
+    let candidates;
+
+    try {
+      candidates = document.querySelectorAll(FOCUS_SELECTOR);
+    } catch {
+      return emptyPassage();
+    }
+
+    for (const element of candidates) {
+      if (!isReadableFocusElement(element)) continue;
+      const rect = element.getBoundingClientRect();
+      if (rect.bottom < 0 || rect.top > viewportHeight) continue;
+
+      const textLength = normalizeText(safeInnerText(element)).length;
+      if (textLength < 20) continue;
+
+      const visibleTop = Math.max(0, rect.top);
+      const visibleBottom = Math.min(viewportHeight, rect.bottom);
+      const visibleCenter = (visibleTop + visibleBottom) / 2;
+      const distance = Math.abs(visibleCenter - viewportCenter) / viewportHeight;
+      const shortPenalty = textLength < 60 ? 0.3 : 0;
+      const hugePenalty = rect.height > viewportHeight * 1.5 ? 0.35 : 0;
+      const headingPenalty = /^H[1-6]$/.test(element.tagName) ? 0.2 : 0;
+      const score = distance + shortPenalty + hugePenalty + headingPenalty;
+
+      if (score < bestScore) {
+        best = element;
+        bestScore = score;
+      }
+    }
+
+    return best ? passageFromElement(best, "viewport-center") : emptyPassage();
+  }
+
+  function selectedReadingBlock() {
+    try {
+      const selection = window.getSelection();
+      const node = selection?.anchorNode;
+      const element = node?.nodeType === Node.ELEMENT_NODE ? node : node?.parentElement;
+      const block = element?.closest?.(FOCUS_SELECTOR);
+      return block && isReadableFocusElement(block) ? block : null;
+    } catch {
+      return null;
+    }
+  }
+
+  function isReadableFocusElement(element) {
+    if (!isElementVisible(element)) return false;
+    if (shouldSkip(element, new WeakMap())) return false;
+    const style = getComputedStyle(element);
+    return Number(style.opacity) !== 0;
+  }
+
+  function passageFromElement(element, kind) {
+    const verbatim = safeInnerText(element).slice(0, MAX_FOCUSED_TEXT);
+    return {
+      text: normalizeText(verbatim).slice(0, MAX_FOCUSED_TEXT),
+      verbatim,
+      kind,
+    };
+  }
+
+  function emptyPassage() {
+    return { text: "", verbatim: "", kind: "none" };
   }
 
   function pickMainElement() {
