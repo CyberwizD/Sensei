@@ -36,6 +36,38 @@ func TestBuildReplyExplainsFromNormalizedSelection(t *testing.T) {
 	}
 }
 
+func TestBuildReplyUsesFocusedPassageWhenNothingIsSelected(t *testing.T) {
+	req := &turnRequest{
+		Utterance: "Explain this paragraph",
+		Context: contextPayload{
+			FocusedText:     "the centered paragraph",
+			FocusedVerbatim: "the centered\nparagraph",
+			VisibleText:     "unrelated text above and below",
+		},
+	}
+
+	got := buildReply(req)
+	if !strings.Contains(got, "Focusing on the passage in view: the centered paragraph") {
+		t.Fatalf("buildReply() = %q, want focused passage", got)
+	}
+}
+
+func TestBuildReplyReadsFocusedPassageVerbatim(t *testing.T) {
+	req := &turnRequest{
+		Utterance: "Read that paragraph out loud word for word",
+		Context: contextPayload{
+			FocusedText:     "the centered paragraph",
+			FocusedVerbatim: "the centered\n  paragraph",
+		},
+	}
+
+	got := buildReply(req)
+	want := "the centered\n  paragraph"
+	if got != want {
+		t.Fatalf("buildReply() = %q, want %q", got, want)
+	}
+}
+
 func TestChunkTextPreservesExactReply(t *testing.T) {
 	want := "Line one\n  Line two — café"
 	chunks := chunkText(want, 5)
