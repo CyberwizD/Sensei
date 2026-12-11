@@ -739,7 +739,8 @@ button:disabled {
 }
 
 .actions {
-  display: flex;
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 6px;
   margin-top: 7px;
 }
@@ -749,7 +750,6 @@ button:disabled {
   align-items: center;
   justify-content: center;
   gap: 5px;
-  flex: 1 1 0;
   min-width: 0;
   padding: 7px 6px;
   border: 1px solid var(--line);
@@ -911,6 +911,36 @@ kbd {
 
 .check.compact {
   padding: 8px 9px;
+}
+
+.region-picker {
+  width: min(96vw, 620px);
+}
+
+.region-picker-body {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  max-height: inherit;
+  padding: 18px;
+  overflow-y: auto;
+}
+
+.region-canvas-wrap {
+  max-height: 58vh;
+  overflow: auto;
+  border: 1px solid var(--line-strong);
+  border-radius: 10px;
+  background: #080b10;
+}
+
+.region-canvas-wrap canvas {
+  display: block;
+  width: 100%;
+  height: auto;
+  cursor: crosshair;
+  touch-action: none;
+  user-select: none;
 }
 
 .settings-head {
