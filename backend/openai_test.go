@@ -151,3 +151,12 @@ func TestOpenAIProviderMapsRateLimitWithoutLeakingCredentials(t *testing.T) {
 		t.Fatal("provider error leaked API key")
 	}
 }
+
+func TestResponsesProviderReportsIncompleteStream(t *testing.T) {
+	stream := strings.NewReader("data: {\"type\":\"response.incomplete\",\"response\":{\"incomplete_details\":{\"reason\":\"max_output_tokens\"}}}\n\n")
+	_, err := readOpenAIStream(context.Background(), stream, func(string) error { return nil })
+	providerErr := asProviderError(err)
+	if providerErr.Code != "incomplete_response" || !strings.Contains(providerErr.Message, "max_output_tokens") {
+		t.Fatalf("provider error = %+v", providerErr)
+	}
+}
