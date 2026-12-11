@@ -21,6 +21,8 @@ type openAIProvider struct {
 	reasoningEffort string
 	timeout         time.Duration
 	client          *http.Client
+	extraHeaders    map[string]string
+	providerOptions map[string]any
 }
 
 func newOpenAIProviderFromEnv() (*openAIProvider, error) {
@@ -73,6 +75,9 @@ func (p *openAIProvider) Stream(
 			{"role": "user", "content": content},
 		},
 	}
+	if len(p.providerOptions) > 0 {
+		payload["provider"] = p.providerOptions
+	}
 	body, err := json.Marshal(payload)
 	if err != nil {
 		return providerUsage{}, err
@@ -85,6 +90,11 @@ func (p *openAIProvider) Stream(
 	httpReq.Header.Set("Authorization", "Bearer "+p.apiKey)
 	httpReq.Header.Set("Content-Type", "application/json")
 	httpReq.Header.Set("Accept", "text/event-stream")
+	for name, value := range p.extraHeaders {
+		if value != "" {
+			httpReq.Header.Set(name, value)
+		}
+	}
 
 	response, err := p.client.Do(httpReq)
 	if err != nil {
@@ -144,6 +154,9 @@ func readOpenAIStream(
 					InputTokens  int `json:"input_tokens"`
 					OutputTokens int `json:"output_tokens"`
 				} `json:"usage"`
+				IncompleteDetails *struct {
+					Reason string `json:"reason"`
+				} `json:"incomplete_details"`
 			} `json:"response"`
 		}
 		if err := json.Unmarshal([]byte(payload), &event); err != nil {
@@ -163,6 +176,15 @@ func readOpenAIStream(
 				return &providerError{Code: event.Response.Error.Code, Message: event.Response.Error.Message}
 			}
 			return &providerError{Code: "model_error", Message: "The model failed to produce a response."}
+		case "response.incomplete":
+			reason := "unknown reason"
+			if event.Response.IncompleteDetails != nil && event.Response.IncompleteDetails.Reason != "" {
+				reason = event.Response.IncompleteDetails.Reason
+			}
+			return &providerError{
+				Code:    "incomplete_response",
+				Message: "The model stopped before completing the answer (" + reason + ").",
+			}
 		case "error":
 			return &providerError{Code: event.Code, Message: event.Message}
 		}
