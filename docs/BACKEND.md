@@ -4,10 +4,10 @@ The extension is a dumb, private client: it captures bounded reading context,
 streams a turn to **your** backend, and speaks the deltas. All model keys,
 prompts, budgets, and provider calls live here.
 
-The included `backend/` directory is a **development stub** with canned replies.
-It implements everything below so the extension can be tested before the real
-provider integration exists. Replace `buildReply` with a real streaming model
-call; keep the transport, validation, and guardrail patterns.
+The included `backend/` directory supports both a canned development provider
+and a real OpenAI Responses API provider. Both implement this contract, including
+vision input and cancellation. The mock remains the default when no provider key
+is configured.
 
 ---
 
@@ -283,8 +283,9 @@ Suggested sampling/limits for testing: temperature `0.4–0.6`, max output
 Minimum production checklist:
 
 - **Keys only on the server.** The extension never receives provider keys.
-- **Per-session and per-IP rate limits.** The stub illustrates a 40/min bucket.
-  Add daily turn caps and per-user budgets as well.
+- **Per-session and per-IP rate limits.** The backend enforces a 40/min bucket
+  and an environment-configurable daily cap for real model calls. Replace these
+  in-memory counters with persistent per-user budgets when deploying multiple instances.
 - **Max output tokens** and max input context on every request. Never let the
   client choose an unbounded budget.
 - **Image on demand only.** Attach frames only when the client sends one; do not
