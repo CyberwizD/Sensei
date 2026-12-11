@@ -4,10 +4,11 @@ The extension is a dumb, private client: it captures bounded reading context,
 streams a turn to **your** backend, and speaks the deltas. All model keys,
 prompts, budgets, and provider calls live here.
 
-The included `backend/` directory supports both a canned development provider
-and a real OpenAI Responses API provider. Both implement this contract, including
-vision input and cancellation. The mock remains the default when no provider key
-is configured.
+The included `backend/` directory supports a canned development provider plus
+real OpenRouter and OpenAI Responses API providers. All implement this contract,
+including vision input and cancellation. The mock remains the default when no
+provider key is configured; OpenRouter is selected automatically when
+`OPENROUTER_API_KEY` is present.
 
 ---
 
