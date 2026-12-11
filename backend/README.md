@@ -1,54 +1,82 @@
-# Sensei backend (development stub)
+# Sensei Go backend
 
-This is a **mock** Go server that implements the full streaming contract so the
-Chrome extension can be tested before model integration. It does not call any
-LLM and has no API keys. Replies are canned summaries of the provided context.
+The backend supports two providers behind the same streaming contract:
 
-**Read [`../docs/BACKEND.md`](../docs/BACKEND.md) for the request/response
-contract, prompt guidance, cancellation semantics, and production guardrails.**
-When you build the real backend, replace `buildReply` with your provider call
-and keep the transport/validation patterns.
+- `mock` — default when no API key is present; canned local responses for UI development.
+- `openai` — real streaming explanations and image understanding through the Responses API.
 
-## Run
+Explicit verbatim requests are served directly from the source-preserving text
+captured by the extension. They do not call a model, so wording stays exact and
+the turn does not consume provider output tokens.
+
+Read [`../docs/BACKEND.md`](../docs/BACKEND.md) for the request/response schema,
+prompt rules, cancellation semantics, and guardrails.
+
+## Run with the mock provider
 
 ```bash
 cd backend
 GOWORK=off go run .
-# Sensei dev backend listening on http://127.0.0.1:8787
 ```
 
-Then open the extension side panel → Settings → Backend URL
-`http://127.0.0.1:8787` → **Test connection**.
+## Run with OpenAI
 
-- Health: `GET /health`
-- Turn: `POST /v1/turn` (SSE)
-- Optional auth: `SENSEI_DEV_TOKEN=dev-secret go run .`
-- Address: `SENSEI_ADDR=127.0.0.1:8787`
-- Stream delay: `SENSEI_MOCK_DELAY_MS=40`
+```bash
+cd backend
+SENSEI_PROVIDER=openai \
+OPENAI_API_KEY=your-project-key \
+SENSEI_DEV_TOKEN=choose-a-session-secret \
+GOWORK=off go run .
+```
+
+Put the same `SENSEI_DEV_TOKEN` value in the extension's Settings. Never put
+`OPENAI_API_KEY` in the extension.
+
+The adapter uses `gpt-6.2-sol` by default. Override it when needed:
+
+```bash
+SENSEI_OPENAI_MODEL=gpt-6.2-astra
+```
+
+## Configuration
+
+| Variable | Default | Purpose |
+| --- | --- | --- |
+| `SENSEI_PROVIDER` | `openai` when `OPENAI_API_KEY` exists; otherwise `mock` | Provider selection. |
+| `OPENAI_API_KEY` | — | OpenAI project key, server-side only. |
+| `SENSEI_OPENAI_MODEL` | `gpt-6.2-sol` | Text-and-vision model. |
+| `SENSEI_OPENAI_BASE_URL` | `https://api.openai.com/v1` | Responses API base URL; useful for protocol tests or compatible gateways. |
+| `SENSEI_OPENAI_REASONING_EFFORT` | `low` | Keeps first-word latency appropriate for spoken explanations. |
+| `SENSEI_MAX_OUTPUT_TOKENS` | `600` | Hard provider output ceiling. |
+| `SENSEI_DAILY_TURN_LIMIT` | `200` for real providers | In-memory daily model-call cap per token/IP. Set `0` to disable. |
+| `SENSEI_PROVIDER_TIMEOUT_MS` | `90000` | Upstream turn timeout. |
+| `SENSEI_DEV_TOKEN` | empty | Optional bearer token required from the extension. Use one outside localhost. |
+| `SENSEI_ADDR` | `127.0.0.1:8787` | Listen address. |
+| `SENSEI_MOCK_DELAY_MS` | `40` | Delay between mock chunks. |
+
+The OpenAI request is stateless (`store: false`) and sends bounded conversation
+history on every turn. Provider abuse-monitoring retention is a separate account
+policy; `store: false` does not by itself guarantee Zero Data Retention.
+
+## Implemented safeguards
+
+- SSE `meta → delta* → done` streaming.
+- Client cancellation propagates through the Go request context to the provider.
+- Source text and frames are never logged.
+- Bounded body, utterance, context, image, history, and output sizes.
+- Per-session/IP minute rate limiting.
+- Optional constant-time bearer authentication.
+- Prompt-injection delimiters with escaped document text.
+- `store: false` on every Responses API request.
+- Exact local handling for explicit verbatim reading.
+- Protocol, vision-payload, race, and cancellation integration tests.
+
+## Remaining production hardening
+
+1. Replace the in-memory rate limiter with shared persistent per-user budgets.
+2. Add a pairing/login flow that mints short-lived, revocable session tokens.
+3. Put TLS and a buffering-disabled reverse proxy in front of the service.
+4. Add content-free latency, failure, token, and cost telemetry.
+5. Confirm the provider retention policy required for the intended users.
 
 `GOWORK=off` avoids a parent `go.work` that references unrelated modules.
-
-## What the stub demonstrates
-
-- SSE `meta` → `delta`* → `done` streaming and client-abort handling
-- Bounded request validation (body, utterance, context, image)
-- Per-session/IP rate limiting with `429`
-- Optional bearer auth with constant-time comparison
-- CORS and SSE proxy headers
-- No logging of page text, images, or transcripts
-- Canned "explain first" and explicit "read out loud" responses
-- Frame receipt acknowledgment (without vision analysis)
-
-## Production TODOs
-
-1. Replace `buildReply` with a streaming provider call (OpenAI, Anthropic,
-   Gemini, local vLLM, …). Stream provider deltas into `stream.send("delta", …)`.
-   Cancel upstream when `r.Context()` is done.
-2. Add the Sensei system prompt and bounded turn assembly from
-   `docs/BACKEND.md`.
-3. Add persistent per-user budgets, daily caps, and short-lived session tokens.
-4. Disable provider retention and content logging; keep TLS in front.
-5. Add integration tests for cancellation, rate limits, malformed payloads, and
-   provider failures.
-
-The extension never sends provider keys. Do not add any.
