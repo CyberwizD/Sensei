@@ -32,7 +32,9 @@ func (e *providerError) Error() string { return e.Message }
 func newProviderFromEnv(delay time.Duration) (turnProvider, error) {
 	providerName := strings.ToLower(strings.TrimSpace(os.Getenv("SENSEI_PROVIDER")))
 	if providerName == "" {
-		if strings.TrimSpace(os.Getenv("OPENAI_API_KEY")) != "" {
+		if strings.TrimSpace(os.Getenv("OPENROUTER_API_KEY")) != "" {
+			providerName = "openrouter"
+		} else if strings.TrimSpace(os.Getenv("OPENAI_API_KEY")) != "" {
 			providerName = "openai"
 		} else {
 			providerName = "mock"
@@ -44,6 +46,8 @@ func newProviderFromEnv(delay time.Duration) (turnProvider, error) {
 		return &mockProvider{delay: delay}, nil
 	case "openai":
 		return newOpenAIProviderFromEnv()
+	case "openrouter":
+		return newOpenRouterProviderFromEnv()
 	default:
 		return nil, &providerError{
 			Code:    "bad_provider",
@@ -145,6 +149,18 @@ func envNonNegativeInt(key string, fallback int) int {
 		return fallback
 	}
 	return number
+}
+
+func envBool(key string, fallback bool) bool {
+	value := strings.TrimSpace(os.Getenv(key))
+	if value == "" {
+		return fallback
+	}
+	parsed, err := strconv.ParseBool(value)
+	if err != nil {
+		return fallback
+	}
+	return parsed
 }
 
 func asProviderError(err error) *providerError {
