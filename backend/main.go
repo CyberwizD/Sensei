@@ -82,10 +82,20 @@ type rateBucket struct {
 	start time.Time
 }
 
+type dailyBucket struct {
+	count int
+	day   string
+}
+
 var limiter = struct {
 	sync.Mutex
 	buckets map[string]*rateBucket
 }{buckets: make(map[string]*rateBucket)}
+
+var dailyLimiter = struct {
+	sync.Mutex
+	buckets map[string]*dailyBucket
+}{buckets: make(map[string]*dailyBucket)}
 
 func main() {
 	addr := env("SENSEI_ADDR", "127.0.0.1:8787")
@@ -93,11 +103,17 @@ func main() {
 	if delay <= 0 {
 		delay = time.Millisecond
 	}
+	provider, err := newProviderFromEnv(delay)
+	if err != nil {
+		log.Fatal(err)
+	}
 
 	mux := http.NewServeMux()
-	mux.HandleFunc("/health", handleHealth)
+	mux.HandleFunc("/health", func(w http.ResponseWriter, r *http.Request) {
+		handleHealth(w, r, provider)
+	})
 	mux.HandleFunc("/v1/turn", func(w http.ResponseWriter, r *http.Request) {
-		handleTurn(w, r, delay)
+		handleTurn(w, r, provider)
 	})
 
 	server := &http.Server{
@@ -112,6 +128,7 @@ func main() {
 	log.Printf("Sensei dev backend listening on http://%s", addr)
 	log.Printf("  health:  GET  /health")
 	log.Printf("  turn:    POST /v1/turn  (SSE)")
+	log.Printf("  model:   %s (mock=%t)", provider.Model(), provider.Mock())
 	if os.Getenv("SENSEI_DEV_TOKEN") != "" {
 		log.Printf("  auth:    bearer token required")
 	} else {
@@ -122,21 +139,21 @@ func main() {
 	}
 }
 
-func handleHealth(w http.ResponseWriter, r *http.Request) {
+func handleHealth(w http.ResponseWriter, r *http.Request, provider turnProvider) {
 	if r.Method != http.MethodGet {
 		methodNotAllowed(w, http.MethodGet)
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{
 		"ok":      true,
-		"service": "sensei-backend-stub",
-		"mock":    true,
-		"model":   "mock-sensei-1",
+		"service": "sensei-backend",
+		"mock":    provider.Mock(),
+		"model":   provider.Model(),
 		"time":    time.Now().UTC().Format(time.RFC3339),
 	})
 }
 
-func handleTurn(w http.ResponseWriter, r *http.Request, delay time.Duration) {
+func handleTurn(w http.ResponseWriter, r *http.Request, provider turnProvider) {
 	if r.Method != http.MethodPost {
 		methodNotAllowed(w, http.MethodPost)
 		return
@@ -199,12 +216,7 @@ func handleTurn(w http.ResponseWriter, r *http.Request, delay time.Duration) {
 		return
 	}
 
-	contextRunes := utf8.RuneCountInString(req.Context.Selection) +
-		utf8.RuneCountInString(req.Context.SelectionVerbatim) +
-		utf8.RuneCountInString(req.Context.FocusedText) +
-		utf8.RuneCountInString(req.Context.FocusedVerbatim) +
-		utf8.RuneCountInString(req.Context.VisibleText) +
-		utf8.RuneCountInString(req.Context.PageText)
+	contextRunes := contextRuneCount(&req.Context)
 	if contextRunes > maxContextRunes {
 		writeJSON(w, http.StatusRequestEntityTooLarge, map[string]any{
 			"error": map[string]string{"code": "context_too_large", "message": "context is too large"},
@@ -218,6 +230,18 @@ func handleTurn(w http.ResponseWriter, r *http.Request, delay time.Duration) {
 	if req.SessionID == "" {
 		req.SessionID = "anonymous"
 	}
+	if !provider.Mock() && !wantsVerbatim(&req) {
+		dailyLimit := envNonNegativeInt("SENSEI_DAILY_TURN_LIMIT", 200)
+		if dailyLimit > 0 && !allowDailyRequest(rateKey(r), dailyLimit) {
+			writeJSON(w, http.StatusTooManyRequests, map[string]any{
+				"error": map[string]string{
+					"code":    "budget_exceeded",
+					"message": "This session's daily model-turn budget has been reached.",
+				},
+			})
+			return
+		}
+	}
 
 	log.Printf(
 		"turn session=%s turn=%s mode=%s utterance=%d chars context=%d chars image=%d chars client=%s/%s",
@@ -226,7 +250,6 @@ func handleTurn(w http.ResponseWriter, r *http.Request, delay time.Duration) {
 		req.Client.Name, req.Client.Version,
 	)
 
-	reply := buildReply(&req)
 	responseMode := "explain"
 	if wantsVerbatim(&req) {
 		responseMode = "verbatim"
@@ -248,8 +271,8 @@ func handleTurn(w http.ResponseWriter, r *http.Request, delay time.Duration) {
 	stream := &sseWriter{w: w, flusher: flusher}
 	err := stream.send("meta", map[string]any{
 		"turnId":       req.TurnID,
-		"model":        "mock-sensei-1",
-		"mock":         true,
+		"model":        provider.Model(),
+		"mock":         provider.Mock(),
 		"image":        req.Image != "",
 		"imageKB":      len(req.Image) * 3 / 4 / 1024,
 		"contextChars": contextRunes,
@@ -260,42 +283,45 @@ func handleTurn(w http.ResponseWriter, r *http.Request, delay time.Duration) {
 		return
 	}
 
-	chunks := chunkText(reply, 24)
-	if len(chunks) == 0 {
+	sendDelta := func(chunk string) error {
+		return stream.send("delta", map[string]string{"text": chunk})
+	}
+	var usage providerUsage
+	if responseMode == "verbatim" {
+		usage, err = streamVerbatim(r.Context(), &req, sendDelta)
+	} else {
+		usage, err = provider.Stream(r.Context(), &req, sendDelta)
+	}
+	if err != nil {
+		if r.Context().Err() != nil {
+			log.Printf("turn %s aborted by client", shortID(req.TurnID))
+			return
+		}
+		providerErr := asProviderError(err)
 		_ = stream.send("error", map[string]string{
-			"code":    "empty_reply",
-			"message": "Mock reply generator produced no text.",
+			"code":    providerErr.Code,
+			"message": providerErr.Message,
 		})
 		return
 	}
 
-	ticker := time.NewTicker(delay)
-	defer ticker.Stop()
-
-	for _, chunk := range chunks {
-		select {
-		case <-r.Context().Done():
-			log.Printf("turn %s aborted by client", shortID(req.TurnID))
-			return
-		case <-ticker.C:
-		}
-
-		if err := stream.send("delta", map[string]string{"text": chunk}); err != nil {
-			return
-		}
-	}
-
 	if err := stream.send("done", map[string]any{
-		"turnId": req.TurnID,
-		"mock":   true,
-		"usage": map[string]int{
-			"inputChars":  utf8.RuneCountInString(req.Utterance) + contextRunes,
-			"outputChars": utf8.RuneCountInString(reply),
-		},
+		"turnId":     req.TurnID,
+		"mock":       provider.Mock(),
+		"usage":      usage,
 		"durationMs": time.Since(started).Milliseconds(),
 	}); err != nil {
 		return
 	}
+}
+
+func contextRuneCount(ctx *contextPayload) int {
+	return utf8.RuneCountInString(ctx.Selection) +
+		utf8.RuneCountInString(ctx.SelectionVerbatim) +
+		utf8.RuneCountInString(ctx.FocusedText) +
+		utf8.RuneCountInString(ctx.FocusedVerbatim) +
+		utf8.RuneCountInString(ctx.VisibleText) +
+		utf8.RuneCountInString(ctx.PageText)
 }
 
 func chunkText(text string, maxRunes int) []string {
@@ -467,6 +493,22 @@ func allowRequest(key string, limit int, window time.Duration) (bool, int) {
 
 	bucket.count++
 	return true, 0
+}
+
+func allowDailyRequest(key string, limit int) bool {
+	dailyLimiter.Lock()
+	defer dailyLimiter.Unlock()
+	day := time.Now().UTC().Format("2006-01-02")
+	bucket, exists := dailyLimiter.buckets[key]
+	if !exists || bucket.day != day {
+		dailyLimiter.buckets[key] = &dailyBucket{count: 1, day: day}
+		return true
+	}
+	if bucket.count >= limit {
+		return false
+	}
+	bucket.count++
+	return true
 }
 
 func rateKey(r *http.Request) string {
