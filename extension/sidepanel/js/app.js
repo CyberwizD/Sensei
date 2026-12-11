@@ -29,6 +29,7 @@ import {
 import { BackendError, checkHealth, streamTurn } from "./api.js";
 import { contextSourceLabel, summarizeReadingContext } from "./context-review.js";
 import { fitCropSize, imagePointFromClient, normalizeCropRect } from "./region-crop.js";
+import { transitionTurnState } from "./turn-state.js";
 
 const STATE_LABELS = {
   idle: "Idle",
@@ -290,7 +291,7 @@ function bindEvents() {
 
 function setState(next) {
   const value = STATE_LABELS[next] ? next : "idle";
-  appState = value;
+  appState = transitionTurnState(appState, value);
   els.statePill.dataset.state = value;
   els.stateLabel.textContent = STATE_LABELS[value];
   document.body.dataset.state = value;
