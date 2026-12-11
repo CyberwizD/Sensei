@@ -70,9 +70,9 @@ GOWORK=off go run .
 `GOWORK=off` avoids a parent `go.work` that points at unrelated modules. The
 stub returns canned answers but streams exactly like the real thing.
 
-For real explanations, configure `SENSEI_PROVIDER=openai` and `OPENAI_API_KEY`
-as described in [`backend/README.md`](backend/README.md). Provider keys remain
-server-side.
+For free-tier prototype explanations, configure `SENSEI_PROVIDER=openrouter`
+and `OPENROUTER_API_KEY`. OpenAI is also supported. See
+[`backend/README.md`](backend/README.md); provider keys remain server-side.
 
 ### 2. Load the extension
 
@@ -258,7 +258,9 @@ tester. Do not log document content.
 - **Ephemeral capture.** Page text and JPEG frames are held in memory for the
   active request. They are not written to extension storage or logged by the
   backend. Real-provider requests set `store: false`; review the provider's
-  separate abuse-monitoring and retention policy.
+  separate abuse-monitoring and retention policy. OpenRouter requests default
+  to excluding endpoints it marks as collecting user data; optional ZDR routing
+  can be enabled, but depends on an eligible model endpoint.
 - **Bounded context.** 4k selection / 3k focused passage / 4.5k visible / 10k
   page / last 8 turns, plus a 1,440px-wide JPEG only when needed.
 - **Host permissions.** `<all_urls>` is used to read arbitrary reading pages and
