@@ -28,6 +28,7 @@ import {
 } from "./context.js";
 import { BackendError, checkHealth, streamTurn } from "./api.js";
 import { contextSourceLabel, summarizeReadingContext } from "./context-review.js";
+import { fitCropSize, imagePointFromClient, normalizeCropRect } from "./region-crop.js";
 
 const STATE_LABELS = {
   idle: "Idle",
@@ -57,6 +58,7 @@ let noticeTimer = null;
 
 let manualAttachment = null;
 let displayedAttachment = null;
+let regionDraft = null;
 let micReady = false;
 let pttHeld = false;
 let queryFinal = "";
@@ -152,6 +154,7 @@ function cacheElements() {
     "watchBtn",
     "watchLabel",
     "snapBtn",
+    "regionBtn",
     "newSessionBtn",
     "settingsBtn",
     "settingsDialog",
@@ -185,6 +188,12 @@ function cacheElements() {
     "rememberContextConsent",
     "cancelContextBtn",
     "approveContextBtn",
+    "regionDialog",
+    "closeRegionBtn",
+    "regionCanvas",
+    "regionHint",
+    "cancelRegionBtn",
+    "useRegionBtn",
     "captureVideo",
   ];
 
@@ -206,6 +215,9 @@ function bindEvents() {
   els.snapBtn.addEventListener("click", () => {
     void takeSnapshot();
   });
+  els.regionBtn.addEventListener("click", () => {
+    void startRegionCapture();
+  });
   els.clearAttachment.addEventListener("click", clearManualAttachment);
   els.noticeClose.addEventListener("click", hideNotice);
   els.contextChip.addEventListener("click", () => {
@@ -214,6 +226,14 @@ function bindEvents() {
   els.closeContextBtn.addEventListener("click", () => els.contextDialog.close("cancel"));
   els.cancelContextBtn.addEventListener("click", () => els.contextDialog.close("cancel"));
   els.approveContextBtn.addEventListener("click", () => els.contextDialog.close("approve"));
+  els.closeRegionBtn.addEventListener("click", cancelRegionCapture);
+  els.cancelRegionBtn.addEventListener("click", cancelRegionCapture);
+  els.useRegionBtn.addEventListener("click", useSelectedRegion);
+  els.regionCanvas.addEventListener("pointerdown", handleRegionPointerDown);
+  els.regionCanvas.addEventListener("pointermove", handleRegionPointerMove);
+  els.regionCanvas.addEventListener("pointerup", handleRegionPointerUp);
+  els.regionCanvas.addEventListener("pointercancel", handleRegionPointerCancel);
+  els.regionDialog.addEventListener("close", clearRegionDraft);
 
   els.composer.addEventListener("submit", (event) => {
     event.preventDefault();
@@ -690,7 +710,7 @@ async function refreshActiveTab() {
 async function collectReadingContext() {
   let image = manualAttachment?.dataUrl || null;
   let imageLabel = manualAttachment?.label || "Attached frame";
-  let imageKind = manualAttachment ? "manual" : null;
+  let imageKind = manualAttachment ? manualAttachment.kind || "manual" : null;
 
   if (manualAttachment?.source === "window") {
     return {
@@ -852,7 +872,7 @@ async function takeSnapshot() {
       title = tab.title || "Active tab";
     }
 
-    manualAttachment = { dataUrl, label, source, title };
+    manualAttachment = { dataUrl, label, source, title, kind: "manual" };
     setAttachmentPreview(dataUrl, label, "Sent with your next question");
     showNotice("Frame attached. Ask your question whenever you're ready.", {
       kind: "info",
@@ -864,6 +884,231 @@ async function takeSnapshot() {
       ttl: 6000,
     });
   }
+}
+
+async function startRegionCapture() {
+  if (currentTurn || appState !== "idle") {
+    showNotice("Finish or stop the current voice turn before selecting a new region.", {
+      kind: "info",
+      ttl: 4000,
+    });
+    return;
+  }
+
+  els.regionBtn.disabled = true;
+  try {
+    const frame = await captureFrameForAttachment();
+    const image = await loadImage(frame.dataUrl);
+    regionDraft = {
+      ...frame,
+      image,
+      start: null,
+      end: null,
+      rect: null,
+      pointerId: null,
+    };
+
+    els.regionCanvas.width = image.naturalWidth || image.width;
+    els.regionCanvas.height = image.naturalHeight || image.height;
+    els.regionHint.textContent = "Click and drag to draw a selection.";
+    els.useRegionBtn.disabled = true;
+    els.regionDialog.showModal();
+    drawRegionDraft();
+  } catch (error) {
+    showNotice(`Region capture failed: ${error instanceof Error ? error.message : String(error)}`, {
+      kind: "error",
+      ttl: 6000,
+    });
+  } finally {
+    els.regionBtn.disabled = false;
+  }
+}
+
+async function captureFrameForAttachment() {
+  if (capture.active) {
+    const frame = await capture.grabFrame();
+    return {
+      dataUrl: frame.dataUrl,
+      source: "window",
+      title: frame.label || "Shared window",
+    };
+  }
+
+  const tab = (await getActiveTab()) || activeTab;
+  if (!tab || tab.id == null) throw new Error("No active tab to capture.");
+  return {
+    dataUrl: await captureVisibleTab(tab.windowId),
+    source: "tab",
+    title: tab.title || "Active tab",
+  };
+}
+
+function handleRegionPointerDown(event) {
+  if (!regionDraft || event.button !== 0) return;
+  event.preventDefault();
+  regionDraft.pointerId = event.pointerId;
+  regionDraft.start = regionPoint(event);
+  regionDraft.end = regionDraft.start;
+  regionDraft.rect = null;
+  els.useRegionBtn.disabled = true;
+  els.regionHint.textContent = "Drag to cover the area you want Sensei to inspect.";
+  try {
+    els.regionCanvas.setPointerCapture(event.pointerId);
+  } catch {
+    /* pointer capture is best effort */
+  }
+  drawRegionDraft();
+}
+
+function handleRegionPointerMove(event) {
+  if (!regionDraft || regionDraft.pointerId !== event.pointerId || !regionDraft.start) return;
+  event.preventDefault();
+  regionDraft.end = regionPoint(event);
+  regionDraft.rect = normalizeCropRect(
+    regionDraft.start,
+    regionDraft.end,
+    { width: els.regionCanvas.width, height: els.regionCanvas.height },
+    1,
+  );
+  drawRegionDraft();
+}
+
+function handleRegionPointerUp(event) {
+  if (!regionDraft || regionDraft.pointerId !== event.pointerId || !regionDraft.start) return;
+  event.preventDefault();
+  regionDraft.end = regionPoint(event);
+  regionDraft.pointerId = null;
+  regionDraft.rect = normalizeCropRect(
+    regionDraft.start,
+    regionDraft.end,
+    { width: els.regionCanvas.width, height: els.regionCanvas.height },
+  );
+  els.useRegionBtn.disabled = !regionDraft.rect;
+  els.regionHint.textContent = regionDraft.rect
+    ? `${Math.round(regionDraft.rect.width)} × ${Math.round(regionDraft.rect.height)} px selected. Drag again to adjust.`
+    : "That region is too small. Drag a larger area.";
+  drawRegionDraft();
+}
+
+function handleRegionPointerCancel(event) {
+  if (!regionDraft || regionDraft.pointerId !== event.pointerId) return;
+  regionDraft.pointerId = null;
+  regionDraft.start = null;
+  regionDraft.end = null;
+  regionDraft.rect = null;
+  els.useRegionBtn.disabled = true;
+  els.regionHint.textContent = "Selection cancelled. Click and drag to try again.";
+  drawRegionDraft();
+}
+
+function regionPoint(event) {
+  return imagePointFromClient(
+    event.clientX,
+    event.clientY,
+    els.regionCanvas.getBoundingClientRect(),
+    els.regionCanvas.width,
+    els.regionCanvas.height,
+  );
+}
+
+function drawRegionDraft() {
+  if (!regionDraft) return;
+  const canvas = els.regionCanvas;
+  const context = canvas.getContext("2d");
+  if (!context) return;
+  context.clearRect(0, 0, canvas.width, canvas.height);
+  context.drawImage(regionDraft.image, 0, 0, canvas.width, canvas.height);
+
+  const rect = regionDraft.rect;
+  if (!rect) return;
+  context.fillStyle = "rgba(4, 6, 10, 0.58)";
+  context.fillRect(0, 0, canvas.width, canvas.height);
+  context.drawImage(
+    regionDraft.image,
+    rect.x,
+    rect.y,
+    rect.width,
+    rect.height,
+    rect.x,
+    rect.y,
+    rect.width,
+    rect.height,
+  );
+  context.strokeStyle = "#f06a3b";
+  context.lineWidth = Math.max(2, Math.round(canvas.width / 700));
+  context.strokeRect(rect.x, rect.y, rect.width, rect.height);
+}
+
+function useSelectedRegion() {
+  if (!regionDraft?.rect) return;
+  const draft = regionDraft;
+  const rect = {
+    x: Math.max(0, Math.floor(draft.rect.x)),
+    y: Math.max(0, Math.floor(draft.rect.y)),
+    width: Math.max(
+      1,
+      Math.min(els.regionCanvas.width - Math.floor(draft.rect.x), Math.ceil(draft.rect.width)),
+    ),
+    height: Math.max(
+      1,
+      Math.min(els.regionCanvas.height - Math.floor(draft.rect.y), Math.ceil(draft.rect.height)),
+    ),
+  };
+  const output = fitCropSize(rect.width, rect.height);
+  const canvas = document.createElement("canvas");
+  canvas.width = output.width;
+  canvas.height = output.height;
+  const context = canvas.getContext("2d");
+  if (!context) {
+    showNotice("Could not prepare the selected region.", { kind: "error", ttl: 5000 });
+    return;
+  }
+  context.drawImage(
+    draft.image,
+    rect.x,
+    rect.y,
+    rect.width,
+    rect.height,
+    0,
+    0,
+    output.width,
+    output.height,
+  );
+  const dataUrl = canvas.toDataURL("image/jpeg", 0.82);
+  const label = `Region · ${compact(draft.title, 30)}`;
+  manualAttachment = {
+    dataUrl,
+    label,
+    source: draft.source,
+    title: draft.title,
+    kind: "region",
+  };
+  els.regionDialog.close("attach");
+  setAttachmentPreview(dataUrl, label, `Selected region · ${output.width} × ${output.height} px`);
+  showNotice("Region attached. Ask your question whenever you're ready.", {
+    kind: "success",
+    ttl: 3500,
+  });
+}
+
+function cancelRegionCapture() {
+  if (els.regionDialog.open) els.regionDialog.close("cancel");
+}
+
+function clearRegionDraft() {
+  regionDraft = null;
+  els.regionCanvas.width = 1;
+  els.regionCanvas.height = 1;
+  els.useRegionBtn.disabled = true;
+}
+
+function loadImage(dataUrl) {
+  return new Promise((resolve, reject) => {
+    const image = new Image();
+    image.onload = () => resolve(image);
+    image.onerror = () => reject(new Error("The captured frame could not be opened."));
+    image.src = dataUrl;
+  });
 }
 
 async function toggleWatch() {
@@ -1190,6 +1435,7 @@ async function ask(rawText, { source = "typed" } = {}) {
   const utterance = String(rawText || "").trim().slice(0, LIMITS.maxUtteranceChars);
   if (!utterance) return;
 
+  if (els.regionDialog.open) els.regionDialog.close("cancel");
   if (els.contextDialog.open) els.contextDialog.close("cancel");
   if (currentTurn) interruptTurn({ keepMic: false, quiet: true });
   clearTimeout(submitTimer);
@@ -1239,7 +1485,7 @@ async function ask(rawText, { source = "typed" } = {}) {
     },
     image: manualAttachment?.dataUrl || null,
     imageLabel: manualAttachment?.label || "",
-    imageKind: manualAttachment ? "manual" : null,
+    imageKind: manualAttachment ? manualAttachment.kind || "manual" : null,
   };
 
   try {
@@ -1566,6 +1812,11 @@ async function handleStop() {
 
 function handleKeyDown(event) {
   if (event.key === "Escape") {
+    if (els.regionDialog.open) {
+      event.preventDefault();
+      els.regionDialog.close("cancel");
+      return;
+    }
     if (els.contextDialog.open) {
       event.preventDefault();
       els.contextDialog.close("cancel");
@@ -1585,7 +1836,7 @@ function handleKeyDown(event) {
   if (event.code !== "Space" || event.repeat || event.metaKey || event.ctrlKey || event.altKey) {
     return;
   }
-  if (els.settingsDialog.open || els.contextDialog.open) return;
+  if (els.settingsDialog.open || els.contextDialog.open || els.regionDialog.open) return;
   if (isInteractiveTarget(event.target)) return;
 
   event.preventDefault();
@@ -1685,6 +1936,7 @@ async function startNewSession({ confirmFirst = false, fromSettings = false } = 
   }
 
   if (fromSettings && els.settingsDialog.open) els.settingsDialog.close();
+  if (els.regionDialog.open) els.regionDialog.close("cancel");
 
   interruptTurn({ keepMic: false, quiet: true });
   clearTimeout(interruptTimer);
