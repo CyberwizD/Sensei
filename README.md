@@ -8,10 +8,9 @@ what you are looking at, interrupt it mid-sentence, and keep moving without
 manually uploading files or switching apps. Extracted text and optional frames
 are sent to the backend configured in Settings for each question.
 
-This repository contains the complete Manifest V3 extension plus a **mock Go
-backend** that implements the streaming contract. The production backend (real
-model, keys, budgets) is the next piece and belongs behind the same contract in
-[`docs/BACKEND.md`](docs/BACKEND.md).
+This repository contains the complete Manifest V3 extension plus a Go backend
+with both a local mock and an optional real streaming text-and-vision provider.
+The shared contract lives in [`docs/BACKEND.md`](docs/BACKEND.md).
 
 ---
 
@@ -70,6 +69,10 @@ GOWORK=off go run .
 
 `GOWORK=off` avoids a parent `go.work` that points at unrelated modules. The
 stub returns canned answers but streams exactly like the real thing.
+
+For real explanations, configure `SENSEI_PROVIDER=openai` and `OPENAI_API_KEY`
+as described in [`backend/README.md`](backend/README.md). Provider keys remain
+server-side.
 
 ### 2. Load the extension
 
@@ -242,8 +245,8 @@ tester. Do not log document content.
   gesture), check the selected voice, and check the OS output device.
 - **Service worker is ephemeral.** Audio, recognition, and display capture live
   in the side panel document, not the worker. Closing the panel stops a session.
-- **The stub backend is not an LLM.** Its replies are templates. The “mock
-  backend” notice is intentional.
+- **The mock provider is not an LLM.** Its replies are templates. The “mock
+  backend” notice is intentional; configure the real provider for model answers.
 
 ---
 
@@ -254,9 +257,10 @@ tester. Do not log document content.
   auth and is stored in `chrome.storage.local`.
 - **Ephemeral capture.** Page text and JPEG frames are held in memory for the
   active request. They are not written to extension storage or logged by the
-  stub. Your production backend should also avoid persisting them.
-- **Bounded context.** 4k selection / 4.5k visible / 10k page / last 8 turns,
-  plus a 1,440px-wide JPEG only when needed.
+  backend. Real-provider requests set `store: false`; review the provider's
+  separate abuse-monitoring and retention policy.
+- **Bounded context.** 4k selection / 3k focused passage / 4.5k visible / 10k
+  page / last 8 turns, plus a 1,440px-wide JPEG only when needed.
 - **Host permissions.** `<all_urls>` is used to read arbitrary reading pages and
   capture the visible tab. This is a broad permission and will be scrutinized in
   a store review; a production release should move toward `activeTab` + optional
@@ -265,15 +269,15 @@ tester. Do not log document content.
   barge-in. No audio is sent to your backend. In Chrome/Chromium, speech
   recognition is handled by Google's cloud service; in Brave 1.100+ with the
   model downloaded, it is processed on-device. Disclose this to testers.
-- **No billing/subscription system** in this MVP. Add budgets and alerts on the
-  backend before sharing widely.
+- **No billing/subscription system** in this MVP. The backend has output, rate,
+  and in-memory daily caps; add persistent budgets and alerts before sharing widely.
 
 ---
 
 ## Tests
 
-Pure client logic (SSE parsing, sentence chunking, echo guard, settings URL
-normalization) has Node tests:
+Pure client logic plus real-HTTP cancellation and state-transition coverage has
+Node tests:
 
 ```bash
 make test
@@ -286,18 +290,20 @@ Backend build/vet:
 cd backend && GOWORK=off go vet ./... && GOWORK=off go build ./...
 ```
 
-Manual extension testing still happens in Chrome; see the validation plan above.
+Manual browser/device testing uses the scenario matrix in
+[`docs/SCENARIO_MATRIX.md`](docs/SCENARIO_MATRIX.md).
+Real-model responses use the rubric in
+[`docs/ANSWER_QUALITY.md`](docs/ANSWER_QUALITY.md).
 
 ---
 
 ## Next steps
 
-1. Wire the real Go backend to a streaming model + vision provider behind
-   `docs/BACKEND.md`, with per-session budgets and cancellation.
-2. Add a real barge-in path that does not depend on Chrome's recognition echo
+1. Add persistent shared budgets and short-lived paired session tokens to the
+   real provider backend.
+2. Add a barge-in path that does not depend on Chrome's recognition echo
    behavior (WebAudio VAD or a streaming STT websocket).
-3. Improve PDF text extraction / built-in viewer handling and add a quick
-   “select region” capture.
+3. Improve PDF text extraction and built-in viewer handling.
 4. Add latency and failure telemetry that never includes content.
 5. Only after retention is proven: onboarding, voice selection presets, cloud
    TTS/STT, and packaging beyond Load unpacked.
