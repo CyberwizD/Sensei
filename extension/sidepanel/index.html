@@ -133,6 +133,13 @@
             </svg>
             Snapshot
           </button>
+          <button id="regionBtn" class="action-btn" type="button" title="Select part of the current page or shared window">
+            <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true">
+              <path d="M4 9V5a1 1 0 0 1 1-1h4M15 4h4a1 1 0 0 1 1 1v4M20 15v4a1 1 0 0 1-1 1h-4M9 20H5a1 1 0 0 1-1-1v-4" />
+              <rect x="8" y="8" width="8" height="8" rx="1" />
+            </svg>
+            Region
+          </button>
         </div>
 
         <p class="hint">
@@ -264,6 +271,26 @@
         <div class="settings-actions">
           <button id="cancelContextBtn" class="ghost-btn" type="button">Cancel question</button>
           <button id="approveContextBtn" class="primary-btn" type="button">Continue and send</button>
+        </div>
+      </div>
+    </dialog>
+
+    <dialog id="regionDialog" class="settings region-picker" aria-labelledby="regionDialogTitle">
+      <div class="region-picker-body">
+        <header class="settings-head">
+          <div>
+            <h2 id="regionDialogTitle">Select a region</h2>
+            <p class="context-intro">Drag over the diagram, equation, paragraph, or slide area to attach.</p>
+          </div>
+          <button id="closeRegionBtn" class="icon-btn" type="button" aria-label="Cancel region selection">×</button>
+        </header>
+        <div class="region-canvas-wrap">
+          <canvas id="regionCanvas" aria-label="Captured frame. Drag to select a region."></canvas>
+        </div>
+        <p id="regionHint" class="context-privacy">Click and drag to draw a selection.</p>
+        <div class="settings-actions">
+          <button id="cancelRegionBtn" class="ghost-btn" type="button">Cancel</button>
+          <button id="useRegionBtn" class="primary-btn" type="button" disabled>Attach region</button>
         </div>
       </div>
     </dialog>
