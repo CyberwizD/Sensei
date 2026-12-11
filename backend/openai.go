@@ -1,0 +1,218 @@
+package main
+
+import (
+	"bufio"
+	"bytes"
+	"context"
+	"encoding/json"
+	"fmt"
+	"io"
+	"net/http"
+	"os"
+	"strings"
+	"time"
+)
+
+type openAIProvider struct {
+	apiKey          string
+	baseURL         string
+	model           string
+	maxOutputTokens int
+	reasoningEffort string
+	timeout         time.Duration
+	client          *http.Client
+}
+
+func newOpenAIProviderFromEnv() (*openAIProvider, error) {
+	apiKey := strings.TrimSpace(os.Getenv("OPENAI_API_KEY"))
+	if apiKey == "" {
+		return nil, &providerError{Code: "missing_api_key", Message: "OPENAI_API_KEY is required when SENSEI_PROVIDER=openai"}
+	}
+	baseURL := strings.TrimRight(env("SENSEI_OPENAI_BASE_URL", "https://api.openai.com/v1"), "/")
+	return &openAIProvider{
+		apiKey:          apiKey,
+		baseURL:         baseURL,
+		model:           env("SENSEI_OPENAI_MODEL", "gpt-6.2-sol"),
+		maxOutputTokens: envInt("SENSEI_MAX_OUTPUT_TOKENS", 600),
+		reasoningEffort: env("SENSEI_OPENAI_REASONING_EFFORT", "low"),
+		timeout:         envDuration("SENSEI_PROVIDER_TIMEOUT_MS", 90*time.Second),
+		client:          &http.Client{},
+	}, nil
+}
+
+func (p *openAIProvider) Model() string { return p.model }
+func (p *openAIProvider) Mock() bool    { return false }
+
+func (p *openAIProvider) Stream(
+	ctx context.Context,
+	req *turnRequest,
+	send func(string) error,
+) (providerUsage, error) {
+	providerCtx, cancel := context.WithTimeout(ctx, p.timeout)
+	defer cancel()
+
+	content := []map[string]any{{"type": "input_text", "text": buildProviderPrompt(req)}}
+	if req.Image != "" {
+		content = append(content, map[string]any{
+			"type":      "input_image",
+			"image_url": req.Image,
+			"detail":    "auto",
+		})
+	}
+	payload := map[string]any{
+		"model":             p.model,
+		"store":             false,
+		"stream":            true,
+		"max_output_tokens": p.maxOutputTokens,
+		"reasoning":         map[string]string{"effort": p.reasoningEffort},
+		"input": []map[string]any{
+			{
+				"role":    "developer",
+				"content": []map[string]string{{"type": "input_text", "text": senseiSystemPrompt}},
+			},
+			{"role": "user", "content": content},
+		},
+	}
+	body, err := json.Marshal(payload)
+	if err != nil {
+		return providerUsage{}, err
+	}
+
+	httpReq, err := http.NewRequestWithContext(providerCtx, http.MethodPost, p.baseURL+"/responses", bytes.NewReader(body))
+	if err != nil {
+		return providerUsage{}, err
+	}
+	httpReq.Header.Set("Authorization", "Bearer "+p.apiKey)
+	httpReq.Header.Set("Content-Type", "application/json")
+	httpReq.Header.Set("Accept", "text/event-stream")
+
+	response, err := p.client.Do(httpReq)
+	if err != nil {
+		if providerCtx.Err() != nil {
+			return providerUsage{}, providerCtx.Err()
+		}
+		return providerUsage{}, &providerError{Code: "provider_unreachable", Message: "Could not reach the model provider."}
+	}
+	defer response.Body.Close()
+
+	if response.StatusCode < 200 || response.StatusCode >= 300 {
+		message := readProviderError(response.Body)
+		code := "provider_error"
+		if response.StatusCode == http.StatusTooManyRequests {
+			code = "rate_limited"
+		} else if response.StatusCode == http.StatusUnauthorized || response.StatusCode == http.StatusForbidden {
+			code = "provider_auth"
+		}
+		return providerUsage{}, &providerError{Code: code, Message: message}
+	}
+
+	return readOpenAIStream(providerCtx, response.Body, send)
+}
+
+func readOpenAIStream(
+	ctx context.Context,
+	body io.Reader,
+	send func(string) error,
+) (providerUsage, error) {
+	scanner := bufio.NewScanner(body)
+	scanner.Buffer(make([]byte, 64*1024), 2*1024*1024)
+	var dataLines []string
+	var usage providerUsage
+	receivedText := false
+
+	process := func() error {
+		if len(dataLines) == 0 {
+			return nil
+		}
+		payload := strings.Join(dataLines, "\n")
+		dataLines = dataLines[:0]
+		if payload == "[DONE]" {
+			return nil
+		}
+		var event struct {
+			Type     string `json:"type"`
+			Delta    string `json:"delta"`
+			Message  string `json:"message"`
+			Code     string `json:"code"`
+			Response struct {
+				Status string `json:"status"`
+				Error  *struct {
+					Code    string `json:"code"`
+					Message string `json:"message"`
+				} `json:"error"`
+				Usage struct {
+					InputTokens  int `json:"input_tokens"`
+					OutputTokens int `json:"output_tokens"`
+				} `json:"usage"`
+			} `json:"response"`
+		}
+		if err := json.Unmarshal([]byte(payload), &event); err != nil {
+			return nil
+		}
+		switch event.Type {
+		case "response.output_text.delta":
+			if event.Delta != "" {
+				receivedText = true
+				return send(event.Delta)
+			}
+		case "response.completed":
+			usage.InputTokens = event.Response.Usage.InputTokens
+			usage.OutputTokens = event.Response.Usage.OutputTokens
+		case "response.failed":
+			if event.Response.Error != nil {
+				return &providerError{Code: event.Response.Error.Code, Message: event.Response.Error.Message}
+			}
+			return &providerError{Code: "model_error", Message: "The model failed to produce a response."}
+		case "error":
+			return &providerError{Code: event.Code, Message: event.Message}
+		}
+		return nil
+	}
+
+	for scanner.Scan() {
+		select {
+		case <-ctx.Done():
+			return providerUsage{}, ctx.Err()
+		default:
+		}
+		line := scanner.Text()
+		if line == "" {
+			if err := process(); err != nil {
+				return providerUsage{}, err
+			}
+			continue
+		}
+		if strings.HasPrefix(line, "data:") {
+			dataLines = append(dataLines, strings.TrimSpace(strings.TrimPrefix(line, "data:")))
+		}
+	}
+	if err := scanner.Err(); err != nil {
+		if ctx.Err() != nil {
+			return providerUsage{}, ctx.Err()
+		}
+		return providerUsage{}, err
+	}
+	if err := process(); err != nil {
+		return providerUsage{}, err
+	}
+	if !receivedText {
+		return providerUsage{}, &providerError{Code: "empty_response", Message: "The model returned no readable text."}
+	}
+	return usage, nil
+}
+
+func readProviderError(body io.Reader) string {
+	data, _ := io.ReadAll(io.LimitReader(body, 64*1024))
+	var payload struct {
+		Error struct {
+			Message string `json:"message"`
+		} `json:"error"`
+	}
+	if json.Unmarshal(data, &payload) == nil && payload.Error.Message != "" {
+		return payload.Error.Message
+	}
+	if text := strings.TrimSpace(string(data)); text != "" {
+		return text
+	}
+	return fmt.Sprintf("Model provider returned an error.")
+}
