@@ -1,13 +1,8 @@
-// Sensei backend — development stub.
+// Sensei backend.
 //
-// This is deliberately NOT a production proxy. It implements the streaming
-// contract in docs/BACKEND.md with canned, non-AI answers so the extension can
-// be tested end to end (SSE, TTS, interruption, frame upload) before the real
-// Go backend is wired to a model provider.
-//
-// Replace buildReply with your provider call and keep the request validation,
-// rate limiting, and ephemeral handling patterns. Never log page text, frames,
-// or API keys.
+// It implements the streaming contract in docs/BACKEND.md with a local mock
+// provider plus optional OpenAI and OpenRouter providers. Never log page text,
+// frames, or API keys.
 
 package main
 
