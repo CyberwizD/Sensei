@@ -37,6 +37,7 @@ model, keys, budgets) is the next piece and belongs behind the same contract in
   - automatic JPEG snapshot when a page has no readable text (PDFs, scans,
     slide viewers),
   - manual **Snapshot**,
+  - **Region** capture for one diagram, equation, paragraph, or part of a slide,
   - **Watch window** via `getDisplayMedia` for PowerPoint, Word, an external PDF
     viewer, or another app — a fresh frame is attached to each question.
 - **Context transparency**: the first question shows exactly which text/frame
@@ -108,6 +109,7 @@ speak, and accept an interrupt.
 | `Alt+Shift+X` | Interrupt Sensei. |
 | `Watch window` | Share an external window; each question captures a fresh frame. |
 | `Snapshot` | Attach the current tab or shared-window frame to the next question. |
+| `Region` | Drag over part of the current tab/shared window and attach only that crop. |
 | Settings gear | Backend URL/token, voice, rate, language, barge-in, context behavior. |
 | Context chip | Preview the text and optional frame Sensei would send with a question. |
 | New session (↻) | Clear transcript and short-term memory. |
@@ -128,7 +130,8 @@ For every turn the extension assembles a bounded request:
    - `pageText` (main readable content, bounded to 10k chars).
 3. If the page has almost no readable text and **Snapshot pages without
    readable text** is on → a JPEG of the visible tab is attached automatically.
-4. A manual **Snapshot** overrides the automatic frame for the next question.
+4. A manual **Snapshot** or **Region** overrides the automatic frame for the
+   next question.
 
 The backend receives selection, visible text, page text, headings, and an
 optional image. It should prioritize selection → visible → page → image. The
