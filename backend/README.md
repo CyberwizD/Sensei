@@ -1,8 +1,9 @@
 # Sensei Go backend
 
-The backend supports two providers behind the same streaming contract:
+The backend supports three providers behind the same streaming contract:
 
 - `mock` — default when no API key is present; canned local responses for UI development.
+- `openrouter` — defaults to the free multimodal Nemotron 3.5 Super VL endpoint.
 - `openai` — real streaming explanations and image understanding through the Responses API.
 
 Explicit verbatim requests are served directly from the source-preserving text
@@ -38,11 +39,46 @@ The adapter uses `gpt-6.2-sol` by default. Override it when needed:
 SENSEI_OPENAI_MODEL=gpt-6.2-astra
 ```
 
+## Run with OpenRouter (recommended for prototype testing)
+
+First revoke any key that has been pasted into chat, source control, logs, or a
+terminal recording. Create a fresh key and expose it only to the backend process:
+
+```bash
+cd backend
+export OPENROUTER_API_KEY=your-new-private-key
+SENSEI_PROVIDER=openrouter \
+SENSEI_DEV_TOKEN=choose-a-session-secret \
+GOWORK=off go run .
+```
+
+The default model is `nvidia/nemotron-3.5-super-vl:free`. It accepts the text
+and image payloads Sensei sends. The backend uses OpenRouter's Responses API so
+the existing streaming and cancellation path stays intact. It requests low
+reasoning effort and emits only final answer text; reasoning items are not
+forwarded to the extension.
+
+OpenRouter requests default to `provider.data_collection: "deny"`. Optional ZDR
+enforcement is stricter and may reject a request when the selected model has no
+eligible endpoint:
+
+```bash
+SENSEI_OPENROUTER_ZDR=true
+```
+
 ## Configuration
 
 | Variable | Default | Purpose |
 | --- | --- | --- |
-| `SENSEI_PROVIDER` | `openai` when `OPENAI_API_KEY` exists; otherwise `mock` | Provider selection. |
+| `SENSEI_PROVIDER` | `openrouter` when its key exists, then `openai`, otherwise `mock` | Provider selection. |
+| `OPENROUTER_API_KEY` | — | OpenRouter key, server-side only. |
+| `SENSEI_OPENROUTER_MODEL` | `nvidia/nemotron-3.5-super-vl:free` | OpenRouter text-and-vision model. |
+| `SENSEI_OPENROUTER_BASE_URL` | `https://openrouter.ai/api/v1` | OpenRouter API base URL. |
+| `SENSEI_OPENROUTER_REASONING_EFFORT` | `low` | Bounds reasoning latency for spoken explanations. |
+| `SENSEI_OPENROUTER_DATA_COLLECTION` | `deny` | `deny` excludes endpoints OpenRouter marks as collecting user data; `allow` opts out of that filter. |
+| `SENSEI_OPENROUTER_ZDR` | `false` | When `true`, require an OpenRouter ZDR-eligible endpoint. |
+| `SENSEI_OPENROUTER_APP_NAME` | `Sensei` | Optional OpenRouter attribution title. |
+| `SENSEI_OPENROUTER_SITE_URL` | empty | Optional OpenRouter `HTTP-Referer` attribution URL. |
 | `OPENAI_API_KEY` | — | OpenAI project key, server-side only. |
 | `SENSEI_OPENAI_MODEL` | `gpt-6.2-sol` | Text-and-vision model. |
 | `SENSEI_OPENAI_BASE_URL` | `https://api.openai.com/v1` | Responses API base URL; useful for protocol tests or compatible gateways. |
@@ -54,9 +90,11 @@ SENSEI_OPENAI_MODEL=gpt-6.2-astra
 | `SENSEI_ADDR` | `127.0.0.1:8787` | Listen address. |
 | `SENSEI_MOCK_DELAY_MS` | `40` | Delay between mock chunks. |
 
-The OpenAI request is stateless (`store: false`) and sends bounded conversation
-history on every turn. Provider abuse-monitoring retention is a separate account
-policy; `store: false` does not by itself guarantee Zero Data Retention.
+Responses API requests are stateless (`store: false`) and send bounded
+conversation history on every turn. OpenRouter still forwards inputs to the
+selected inference provider. Its data-collection and ZDR routing controls depend
+on eligible provider endpoints; neither `store: false` nor a routing label is an
+independent guarantee of provider compliance.
 
 ## Implemented safeguards
 
@@ -68,6 +106,7 @@ policy; `store: false` does not by itself guarantee Zero Data Retention.
 - Optional constant-time bearer authentication.
 - Prompt-injection delimiters with escaped document text.
 - `store: false` on every Responses API request.
+- OpenRouter data-collection filtering, with optional ZDR enforcement.
 - Exact local handling for explicit verbatim reading.
 - Protocol, vision-payload, race, and cancellation integration tests.
 
