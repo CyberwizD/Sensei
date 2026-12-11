@@ -93,7 +93,7 @@ Field notes:
 | `context.pageText` | Main article/document text. max 10,000 chars. |
 | `context.headings` | Up to 12 headings, for orientation. |
 | `image` | JPEG data URL or `null`. Only sent when the user shares a window, snapshots, or the page has no readable text. Max ~1,440 × 1,200. |
-| `imageMeta.kind` | `window`, `tab`, or `manual`. |
+| `imageMeta.kind` | `window`, `tab`, `manual`, or `region`. A region is a user-selected crop from a tab or shared window. |
 | `recentTurns` | Bounded sliding window: last ≤8 non-empty turns, ≤6,200 chars total. An interrupted answer is marked `[The user interrupted this answer.]`. |
 
 **Context priority:** `selection` → `focusedText` → `visibleText` → `pageText`
