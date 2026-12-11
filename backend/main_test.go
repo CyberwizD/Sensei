@@ -76,3 +76,13 @@ func TestChunkTextPreservesExactReply(t *testing.T) {
 		t.Fatalf("joined chunks = %q, want %q", got, want)
 	}
 }
+
+func TestDailyBudgetAllowsOnlyConfiguredModelTurns(t *testing.T) {
+	key := "test-daily-budget-unique"
+	if !allowDailyRequest(key, 2) || !allowDailyRequest(key, 2) {
+		t.Fatal("daily budget rejected an allowed turn")
+	}
+	if allowDailyRequest(key, 2) {
+		t.Fatal("daily budget allowed a turn above the limit")
+	}
+}
