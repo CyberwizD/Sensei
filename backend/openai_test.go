@@ -160,3 +160,26 @@ func TestResponsesProviderReportsIncompleteStream(t *testing.T) {
 		t.Fatalf("provider error = %+v", providerErr)
 	}
 }
+
+func TestResponsesProviderKeepsUsefulTextWhenTokenLimited(t *testing.T) {
+	stream := strings.NewReader(strings.Join([]string{
+		`data: {"type":"response.output_text.delta","delta":"A useful explanation."}`,
+		"",
+		`data: {"type":"response.incomplete","response":{"usage":{"input_tokens":80,"output_tokens":600},"incomplete_details":{"reason":"max_output_tokens"}}}`,
+		"",
+	}, "\n"))
+	var output strings.Builder
+	usage, err := readOpenAIStream(context.Background(), stream, func(delta string) error {
+		output.WriteString(delta)
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if output.String() != "A useful explanation." {
+		t.Fatalf("output = %q", output.String())
+	}
+	if usage.InputTokens != 80 || usage.OutputTokens != 600 {
+		t.Fatalf("usage = %+v", usage)
+	}
+}

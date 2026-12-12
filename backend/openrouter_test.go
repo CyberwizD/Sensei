@@ -75,7 +75,7 @@ func TestOpenRouterProviderStreamsVisionWithPrivateRouting(t *testing.T) {
 		t.Fatalf("provider routing = %#v", received["provider"])
 	}
 	reasoning, ok := received["reasoning"].(map[string]any)
-	if !ok || reasoning["effort"] != "low" {
+	if !ok || reasoning["max_tokens"] != float64(256) {
 		t.Fatalf("reasoning = %#v", received["reasoning"])
 	}
 	encoded, _ := json.Marshal(received)

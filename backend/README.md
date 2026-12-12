@@ -103,6 +103,7 @@ the extension.
 | `SENSEI_OPENROUTER_FALLBACK_MODELS` | `openrouter/free` | Comma-separated model fallback chain. Empty disables cross-model fallback. |
 | `SENSEI_OPENROUTER_BASE_URL` | `https://openrouter.ai/api/v1` | OpenRouter API base URL. |
 | `SENSEI_OPENROUTER_REASONING_EFFORT` | `low` | Bounds reasoning latency for spoken explanations. |
+| `SENSEI_OPENROUTER_REASONING_TOKENS` | `256` | Hard reasoning-token budget. Set `0` to use `SENSEI_OPENROUTER_REASONING_EFFORT` instead. |
 | `SENSEI_OPENROUTER_DATA_COLLECTION` | `deny` | `deny` excludes endpoints OpenRouter marks as collecting user data; `allow` opts out of that filter. |
 | `SENSEI_OPENROUTER_ZDR` | `false` | When `true`, require an OpenRouter ZDR-eligible endpoint. |
 | `SENSEI_OPENROUTER_APP_NAME` | `Sensei` | Optional OpenRouter attribution title. |
@@ -111,7 +112,7 @@ the extension.
 | `SENSEI_OPENAI_MODEL` | `gpt-6.2-sol` | Text-and-vision model. |
 | `SENSEI_OPENAI_BASE_URL` | `https://api.openai.com/v1` | Responses API base URL; useful for protocol tests or compatible gateways. |
 | `SENSEI_OPENAI_REASONING_EFFORT` | `low` | Keeps first-word latency appropriate for spoken explanations. |
-| `SENSEI_MAX_OUTPUT_TOKENS` | `600` | Hard provider output ceiling. |
+| `SENSEI_MAX_OUTPUT_TOKENS` | `1200` | Hard provider output ceiling, including reasoning tokens. |
 | `SENSEI_DAILY_TURN_LIMIT` | `200` for real providers | In-memory daily model-call cap per token/IP. Set `0` to disable. |
 | `SENSEI_PROVIDER_TIMEOUT_MS` | `90000` | Upstream turn timeout. |
 | `SENSEI_DEV_TOKEN` | empty | Optional bearer token required from the extension. Use one outside localhost. |

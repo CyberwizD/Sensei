@@ -20,6 +20,7 @@ type openAIProvider struct {
 	models          []string
 	maxOutputTokens int
 	reasoningEffort string
+	reasoningTokens int
 	timeout         time.Duration
 	client          *http.Client
 	extraHeaders    map[string]string
@@ -36,7 +37,7 @@ func newOpenAIProviderFromEnv() (*openAIProvider, error) {
 		apiKey:          apiKey,
 		baseURL:         baseURL,
 		model:           env("SENSEI_OPENAI_MODEL", "gpt-6.2-sol"),
-		maxOutputTokens: envInt("SENSEI_MAX_OUTPUT_TOKENS", 600),
+		maxOutputTokens: envInt("SENSEI_MAX_OUTPUT_TOKENS", 1200),
 		reasoningEffort: env("SENSEI_OPENAI_REASONING_EFFORT", "low"),
 		timeout:         envDuration("SENSEI_PROVIDER_TIMEOUT_MS", 90*time.Second),
 		client:          &http.Client{},
@@ -62,12 +63,16 @@ func (p *openAIProvider) Stream(
 			"detail":    "auto",
 		})
 	}
+	reasoning := map[string]any{"effort": p.reasoningEffort}
+	if p.reasoningTokens > 0 {
+		reasoning = map[string]any{"max_tokens": p.reasoningTokens}
+	}
 	payload := map[string]any{
 		"model":             p.model,
 		"store":             false,
 		"stream":            true,
 		"max_output_tokens": p.maxOutputTokens,
-		"reasoning":         map[string]string{"effort": p.reasoningEffort},
+		"reasoning":         reasoning,
 		"input": []map[string]any{
 			{
 				"role":    "developer",
@@ -185,6 +190,17 @@ func readOpenAIStream(
 			}
 			return &providerError{Code: "model_error", Message: "The model failed to produce a response."}
 		case "response.incomplete":
+			usage.InputTokens = event.Response.Usage.InputTokens
+			usage.OutputTokens = event.Response.Usage.OutputTokens
+			// Reasoning tokens count against max_output_tokens. Some models can
+			// therefore emit a useful spoken answer and then report an incomplete
+			// response. Preserve that answer as a successful turn; treating it as
+			// a failure makes the client cancel text-to-speech that is already
+			// queued. An incomplete response with no readable text remains an
+			// error below.
+			if receivedText {
+				return nil
+			}
 			reason := "unknown reason"
 			if event.Response.IncompleteDetails != nil && event.Response.IncompleteDetails.Reason != "" {
 				reason = event.Response.IncompleteDetails.Reason
