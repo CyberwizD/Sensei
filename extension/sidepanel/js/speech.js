@@ -155,6 +155,29 @@ export function takeSentences(input) {
   return { sentences: sentences.filter(Boolean), rest };
 }
 
+/**
+ * Browser speech engines are less reliable with long utterances, especially
+ * network-backed voices in Chromium. Keep each queued unit short without
+ * changing its words so failures can be retried independently.
+ */
+export function splitSpeechUnits(input, maxChars = 220) {
+  const value = String(input || "").trim();
+  const limit = Math.max(80, Number(maxChars) || 220);
+  if (!value) return [];
+
+  const units = [];
+  let rest = value;
+  while (rest.length > limit) {
+    let splitAt = rest.lastIndexOf(" ", limit);
+    if (splitAt < Math.floor(limit * 0.55)) splitAt = limit;
+    const unit = rest.slice(0, splitAt).trim();
+    if (unit) units.push(unit);
+    rest = rest.slice(splitAt).trimStart();
+  }
+  if (rest) units.push(rest);
+  return units;
+}
+
 export class SpeechOutput {
   constructor({ onStart, onEnd, onSentenceEnd, onError, onVoicesChanged } = {}) {
     this.synth =
@@ -172,6 +195,7 @@ export class SpeechOutput {
     this.completed = true;
     this.recentText = "";
     this.verbatim = false;
+    this.failedVoiceURIs = new Set();
 
     this.onStart = onStart;
     this.onEnd = onEnd;
@@ -249,7 +273,10 @@ export class SpeechOutput {
     if (Number.isFinite(Number(rate))) {
       this.rate = Math.min(1.6, Math.max(0.7, Number(rate)));
     }
-    if (typeof voiceURI === "string") this.voiceURI = voiceURI;
+    if (typeof voiceURI === "string") {
+      if (voiceURI !== this.voiceURI) this.failedVoiceURIs.delete(voiceURI);
+      this.voiceURI = voiceURI;
+    }
   }
 
   setResponseMode(mode) {
@@ -298,7 +325,7 @@ export class SpeechOutput {
     const value = String(sentence || "").trim();
     if (!value) return;
     this.completed = false;
-    this.queue.push(value);
+    this.queue.push(...splitSpeechUnits(value));
     this.recentText = `${this.recentText} ${value}`.slice(-1800);
     if (!this.active) this.speakNext();
   }
@@ -317,8 +344,13 @@ export class SpeechOutput {
 
     this.active = true;
     const text = this.queue.shift();
+    this.speakText(text);
+  }
+
+  speakText(text, { forceDefault = false, retried = false } = {}) {
+    if (!this.synth || this.cancelled) return;
     const utterance = new SpeechSynthesisUtterance(text);
-    const voice = this.pickVoice();
+    const voice = forceDefault ? null : this.pickVoice();
     if (voice) {
       // A stale voice object (or an injected/mock synthesiser) can make this
       // assignment throw. Speaking with the default voice is better than
@@ -329,7 +361,8 @@ export class SpeechOutput {
         /* fall back to the default voice */
       }
     }
-    utterance.lang = voice?.lang || "en-US";
+    if (voice?.lang) utterance.lang = voice.lang;
+    else if (!forceDefault) utterance.lang = "en-US";
     utterance.rate = this.rate;
     utterance.pitch = 1;
     utterance.volume = 1;
@@ -351,29 +384,57 @@ export class SpeechOutput {
     utterance.onerror = (event) => {
       const code = event?.error || "speech-error";
       if (code === "interrupted" || code === "canceled") return;
+      if (voice?.voiceURI) this.failedVoiceURIs.add(voice.voiceURI);
+      if (!retried && this.isRetryableSpeechError(code)) {
+        this.refreshVoices();
+        setTimeout(() => {
+          if (!this.cancelled) this.speakText(text, { retried: true });
+        }, 80);
+        return;
+      }
       this.onError?.(code);
       if (!this.cancelled) this.speakNext();
     };
 
     try {
+      if (this.synth.paused) this.synth.resume();
       this.synth.speak(utterance);
     } catch (error) {
-      this.onError?.(error instanceof Error ? error.message : String(error));
-      this.active = false;
-      this.speakNext();
+      if (voice?.voiceURI) this.failedVoiceURIs.add(voice.voiceURI);
+      if (!retried) {
+        setTimeout(() => {
+          if (!this.cancelled) this.speakText(text, { retried: true });
+        }, 80);
+      } else {
+        this.onError?.(error instanceof Error ? error.message : String(error));
+        this.speakNext();
+      }
     }
+  }
+
+  isRetryableSpeechError(code) {
+    return [
+      "synthesis-failed",
+      "synthesis-unavailable",
+      "voice-unavailable",
+      "language-unavailable",
+      "audio-busy",
+    ].includes(code);
   }
 
   pickVoice() {
     if (!this.synth) return null;
     if (this.voices.length === 0) this.refreshVoices();
 
-    if (this.voiceURI) {
+    if (this.voiceURI && !this.failedVoiceURIs.has(this.voiceURI)) {
       const selected = this.voices.find((voice) => voice.voiceURI === this.voiceURI);
       if (selected) return selected;
     }
 
-    const english = this.voices.filter((voice) => /^en(-|_)/i.test(voice.lang || ""));
+    const available = this.voices.filter(
+      (voice) => !voice.voiceURI || !this.failedVoiceURIs.has(voice.voiceURI),
+    );
+    const english = available.filter((voice) => /^en(-|_)/i.test(voice.lang || ""));
     if (english.length > 0) {
       return (
         english.find((voice) => /natural|neural/i.test(voice.name)) ||
@@ -383,7 +444,7 @@ export class SpeechOutput {
       );
     }
 
-    return this.voices[0] || null;
+    return available[0] || null;
   }
 
   cancel() {

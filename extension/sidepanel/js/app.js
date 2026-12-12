@@ -88,11 +88,18 @@ async function init() {
     onStart: handleSpeechStart,
     onEnd: handleSpeechEnd,
     onSentenceEnd: handleSentenceSpoken,
-    onError: (code) =>
-      showNotice(`Speech playback failed (${code}). The text is still in the transcript.`, {
+    onError: (code) => {
+      const noVoices = speaker.getVoices().length === 0;
+      const message = noVoices
+        ? "No working speech voice is available in this browser. Sensei retried the system voice, but the Linux speech engine did not respond. The text remains in the transcript."
+        : `Speech playback failed after retrying another voice (${code}). The text is still in the transcript.`;
+      showNotice(message, {
         kind: "warn",
-        ttl: 5000,
-      }),
+        sticky: true,
+        actionLabel: "Voice settings",
+        onAction: openSettings,
+      });
+    },
     onVoicesChanged: () => {
       if (els.settingsDialog?.open) renderVoiceOptions();
     },

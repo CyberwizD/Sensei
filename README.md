@@ -245,6 +245,11 @@ tester. Do not log document content.
   at `chrome://extensions/shortcuts`.
 - **TTS autoplay quirks.** If playback is silent, click once in the panel (user
   gesture), check the selected voice, and check the OS output device.
+- **Linux/Brave speech engine.** Chromium-based browsers on Linux use the
+  system Speech Dispatcher service. On Omarchy, install it with
+  `omarchy pkg add speech-dispatcher espeak-ng`, then fully restart the browser.
+  Sensei retries a failed selected voice with another available/system voice,
+  but it cannot synthesize audio when the operating system exposes no engine.
 - **Service worker is ephemeral.** Audio, recognition, and display capture live
   in the side panel document, not the worker. Closing the panel stops a session.
 - **The mock provider is not an LLM.** Its replies are templates. The “mock

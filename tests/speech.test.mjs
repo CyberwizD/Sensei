@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 
 import {
   SpeechInput,
+  SpeechOutput,
   isBraveNavigator,
   isChromiumNavigator,
   isInterruptOnly,
@@ -10,6 +11,7 @@ import {
   sanitizeForSpeech,
   sanitizeSpeechChunk,
   sanitizeVerbatimForSpeech,
+  splitSpeechUnits,
   speechRecognitionNetworkMessage,
   takeSentences,
   wordTokens,
@@ -45,6 +47,81 @@ test("takeSentences splits long unpunctuated runs", () => {
   assert.ok(result.sentences.length >= 1);
   assert.ok(result.sentences[0].length <= 260);
   assert.ok(result.rest.length > 0);
+});
+
+test("splitSpeechUnits keeps browser utterances short without losing words", () => {
+  const input = Array.from({ length: 90 }, (_, index) => `word${index}`).join(" ");
+  const units = splitSpeechUnits(input, 120);
+  assert.ok(units.length > 1);
+  assert.ok(units.every((unit) => unit.length <= 120));
+  assert.equal(units.join(" "), input);
+});
+
+test("SpeechOutput retries a failed voice with the browser default", async () => {
+  const previousWindow = globalThis.window;
+  const previousUtterance = globalThis.SpeechSynthesisUtterance;
+  const selectedVoice = {
+    voiceURI: "broken-network-voice",
+    name: "Network English",
+    lang: "en-US",
+    localService: false,
+  };
+  const calls = [];
+  const errors = [];
+  const spoken = [];
+  let speaker;
+
+  class MockUtterance {
+    constructor(text) {
+      this.text = text;
+      this.voice = null;
+    }
+  }
+
+  const synth = {
+    paused: false,
+    cancel() {},
+    resume() {},
+    getVoices: () => [selectedVoice],
+    speak(utterance) {
+      calls.push(utterance);
+      queueMicrotask(() => {
+        if (calls.length === 1) utterance.onerror?.({ error: "synthesis-failed" });
+        else {
+          utterance.onstart?.();
+          utterance.onend?.();
+        }
+      });
+    },
+  };
+
+  try {
+    globalThis.window = { speechSynthesis: synth };
+    globalThis.SpeechSynthesisUtterance = MockUtterance;
+    const completed = new Promise((resolve) => {
+      speaker = new SpeechOutput({
+        onEnd: resolve,
+        onError: (code) => errors.push(code),
+        onSentenceEnd: (text) => spoken.push(text),
+      });
+    });
+    speaker.setOptions({ voiceURI: selectedVoice.voiceURI });
+    speaker.begin();
+    speaker.pushSentence("A short explanation.");
+    await completed;
+
+    assert.equal(calls.length, 2);
+    assert.equal(calls[0].voice, selectedVoice);
+    assert.equal(calls[1].voice, null);
+    assert.deepEqual(errors, []);
+    assert.deepEqual(spoken, ["A short explanation."]);
+  } finally {
+    if (speaker?.watchdog) clearInterval(speaker.watchdog);
+    if (previousWindow === undefined) delete globalThis.window;
+    else globalThis.window = previousWindow;
+    if (previousUtterance === undefined) delete globalThis.SpeechSynthesisUtterance;
+    else globalThis.SpeechSynthesisUtterance = previousUtterance;
+  }
 });
 
 test("sanitizeForSpeech removes markdown noise and URLs", () => {
