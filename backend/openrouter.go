@@ -47,6 +47,7 @@ func newOpenRouterProviderFromEnv() (*openRouterProvider, error) {
 		apiKey:          apiKey,
 		baseURL:         strings.TrimRight(env("SENSEI_OPENROUTER_BASE_URL", "https://openrouter.ai/api/v1"), "/"),
 		model:           env("SENSEI_OPENROUTER_MODEL", defaultOpenRouterModel),
+		models:          openRouterFallbackModels(),
 		maxOutputTokens: envInt("SENSEI_MAX_OUTPUT_TOKENS", 600),
 		reasoningEffort: env("SENSEI_OPENROUTER_REASONING_EFFORT", "low"),
 		timeout:         envDuration("SENSEI_PROVIDER_TIMEOUT_MS", 90*time.Second),
@@ -54,4 +55,18 @@ func newOpenRouterProviderFromEnv() (*openRouterProvider, error) {
 		extraHeaders:    headers,
 		providerOptions: providerOptions,
 	}}, nil
+}
+
+func openRouterFallbackModels() []string {
+	raw := env("SENSEI_OPENROUTER_FALLBACK_MODELS", "openrouter/free")
+	models := make([]string, 0, 2)
+	seen := map[string]bool{env("SENSEI_OPENROUTER_MODEL", defaultOpenRouterModel): true}
+	for _, value := range strings.Split(raw, ",") {
+		model := strings.TrimSpace(value)
+		if model != "" && !seen[model] {
+			models = append(models, model)
+			seen[model] = true
+		}
+	}
+	return models
 }
