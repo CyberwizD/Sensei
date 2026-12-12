@@ -6,7 +6,8 @@ only when asked**.
 Sensei sits beside notes, slides, PDFs, and articles on a PC. You can ask about
 what you are looking at, interrupt it mid-sentence, and keep moving without
 manually uploading files or switching apps. Extracted text and optional frames
-are sent to the backend configured in Settings for each question.
+are sent to Sensei's managed backend for each question, after a first-use
+context preview and consent step.
 
 This repository contains the complete Manifest V3 extension plus a Go backend
 with both a local mock and an optional real streaming text-and-vision provider.
@@ -47,9 +48,9 @@ The shared contract lives in [`docs/BACKEND.md`](docs/BACKEND.md).
   demand, no keys in the extension.
 - **Graceful failures**: denied mic, unsupported speech APIs, ended window
   shares, restricted pages, backend down, rate limits, empty responses.
-- **Settings**: backend URL, optional bearer token, voice, speed, language,
-  voice barge-in, automatic context, automatic snapshots, test connection, new
-  session.
+- **Settings**: voice, speed, language, voice barge-in, automatic context,
+  automatic snapshots, test connection, and new session. Backend overrides are
+  available under Advanced developer settings.
 - **Shortcuts**: toolbar opens the panel; `Alt+Shift+S` listen, `Alt+Shift+X`
   interrupt.
 
@@ -85,8 +86,9 @@ and `OPENROUTER_API_KEY`. OpenAI is also supported. See
 ### 3. Try it
 
 1. Open an article, Google Doc, PDF, or slide deck.
-2. In the side panel, open **Settings** and confirm the backend URL, then click
-   **Test connection**. You should see “Connected — mock backend”.
+2. Open the side panel. The packaged extension uses the managed backend and
+   creates a device session automatically; there is no URL, token, or code to
+   enter. Developers can override the backend under **Advanced settings**.
 3. Select a paragraph on the page.
 4. Click the mic (or hold `Space`) and say: **“Explain this section.”**
 5. While Sensei is speaking, say **“wait”**, press `Esc`, or click **Stop**.
@@ -113,7 +115,7 @@ speak, and accept an interrupt.
 | `Watch window` | Share an external window; each question captures a fresh frame. |
 | `Snapshot` | Attach the current tab or shared-window frame to the next question. |
 | `Region` | Drag over part of the current tab/shared window and attach only that crop. |
-| Settings gear | Backend URL/token, voice, rate, language, barge-in, context behavior. |
+| Settings gear | Voice, rate, language, barge-in, and context behavior; developer backend overrides are under Advanced. |
 | Context chip | Preview the text and optional frame Sensei would send with a question. |
 | New session (↻) | Clear transcript and short-term memory. |
 
@@ -252,15 +254,17 @@ tester. Do not log document content.
 
 ## Security and privacy
 
-- **Zero provider secrets in `extension/`.** All model calls must go through the
-  backend. The optional “session token” is not an API key; it is for your proxy
-  auth and is stored in `chrome.storage.local`.
+- **Zero provider secrets in `extension/`.** All model calls go through the
+  backend. The managed backend automatically issues a signed, per-installation
+  session token and stores it in `chrome.storage.local`; it is not a provider
+  API key or a user identity.
 - **Ephemeral capture.** Page text and JPEG frames are held in memory for the
   active request. They are not written to extension storage or logged by the
   backend. Real-provider requests set `store: false`; review the provider's
-  separate abuse-monitoring and retention policy. OpenRouter requests default
-  to excluding endpoints it marks as collecting user data; optional ZDR routing
-  can be enabled, but depends on an eligible model endpoint.
+  separate abuse-monitoring and retention policy. The current free Nemotron
+  prototype requires OpenRouter's data-collection-enabled routing, which is
+  disclosed in the first-use context review. Do not use confidential material.
+  A paid release should use an eligible zero-data-retention route.
 - **Bounded context.** 4k selection / 3k focused passage / 4.5k visible / 10k
   page / last 8 turns, plus a 1,440px-wide JPEG only when needed.
 - **Host permissions.** `<all_urls>` is used to read arbitrary reading pages and
@@ -301,8 +305,8 @@ Real-model responses use the rubric in
 
 ## Next steps
 
-1. Add persistent shared budgets and short-lived paired session tokens to the
-   real provider backend.
+1. Add persistent per-user budgets and replace anonymous device sessions with
+   revocable account authentication before charging users or sharing broadly.
 2. Add a barge-in path that does not depend on Chrome's recognition echo
    behavior (WebAudio VAD or a streaming STT websocket).
 3. Improve PDF text extraction and built-in viewer handling.
