@@ -14,8 +14,9 @@ provider key is configured; OpenRouter is selected automatically when
 
 ## 1. Endpoints
 
-Base URL is configured in the side panel's Settings, default
-`http://127.0.0.1:8787`.
+The distributed extension uses the managed Sensei URL. Local development can
+override it under Advanced developer settings; the local default remains
+`http://127.0.0.1:8787` when running the backend directly.
 
 ### `GET /health`
 
@@ -32,6 +33,30 @@ Used by **Settings → Test connection**.
 
 Any `2xx` works. The extension also understands `mock: true` and shows a
 one-time notice that replies are canned.
+
+### `POST /v1/session`
+
+Used automatically by the managed extension build. It exchanges a random local
+installation identifier for a signed, expiring bearer token. It never accepts or
+returns a provider key. Enable it with a server-only `SENSEI_TOKEN_SIGNING_KEY`.
+
+```json
+{
+  "installationId": "random-extension-install-id"
+}
+```
+
+```json
+{
+  "token": "v1.…",
+  "installationId": "random-extension-install-id",
+  "expiresAt": "2027-01-10T12:00:00Z"
+}
+```
+
+This is zero-friction anonymous beta access, not identity verification. Add a
+real account system before relying on it for subscriptions, user-owned data, or
+high-cost provider access.
 
 ### `POST /v1/turn`
 
@@ -296,9 +321,11 @@ Minimum production checklist:
 - **Retention zero** for prompts, frames, and transcripts; upstream provider
   retention should be reviewed and disabled where possible.
 - **TLS in production.** Use an `https://` base URL; localhost HTTP is dev-only.
-- **Session auth.** The MVP supports an optional bearer token from Settings.
-  For testers, mint short-lived tokens server-side; long term, use a pairing
-  flow and revocable sessions.
+- **Session auth.** With `SENSEI_TOKEN_SIGNING_KEY`, the MVP automatically
+  issues a signed 30-day bearer token per extension installation. This removes
+  manual setup and creates stable rate-limit buckets, but it is anonymous beta
+  access rather than user identity. Add revocation and account authentication
+  before billing or broad distribution.
 - **CORS.** The extension has host permission, but respond with
   `Access-Control-Allow-Origin` for local tools and future web clients.
 - **Timeouts and retries.** Cancel upstream work when the client disconnects.
@@ -339,7 +366,9 @@ curl -N -X POST http://127.0.0.1:8787/v1/turn \
 Expected: `meta`, a series of `delta` events, then `done`. Mid-stream, press
 Ctrl-C on the client and confirm the server logs the abort and stops.
 
-Use `SENSEI_DEV_TOKEN=dev-secret` to require a bearer token; put the same value
-in the side panel's Settings. Never use that value in production.
+For the managed extension flow, set `SENSEI_TOKEN_SIGNING_KEY` to at least 32
+random characters and obtain a token from `POST /v1/session`. Developers may
+instead set `SENSEI_DEV_TOKEN=dev-secret` and enter that value under Advanced
+settings when testing a custom backend. Never distribute the developer token.
 
 `GOWORK=off` is only needed if a parent `go.work` references missing modules.
