@@ -17,6 +17,7 @@ type openAIProvider struct {
 	apiKey          string
 	baseURL         string
 	model           string
+	models          []string
 	maxOutputTokens int
 	reasoningEffort string
 	timeout         time.Duration
@@ -74,6 +75,10 @@ func (p *openAIProvider) Stream(
 			},
 			{"role": "user", "content": content},
 		},
+	}
+	if len(p.models) > 0 {
+		payload["models"] = append([]string{p.model}, p.models...)
+		delete(payload, "model")
 	}
 	if len(p.providerOptions) > 0 {
 		payload["provider"] = p.providerOptions
@@ -144,6 +149,9 @@ func readOpenAIStream(
 			Delta    string `json:"delta"`
 			Message  string `json:"message"`
 			Code     string `json:"code"`
+			Metadata struct {
+				Raw string `json:"raw"`
+			} `json:"metadata"`
 			Response struct {
 				Status string `json:"status"`
 				Error  *struct {
@@ -186,7 +194,10 @@ func readOpenAIStream(
 				Message: "The model stopped before completing the answer (" + reason + ").",
 			}
 		case "error":
-			return &providerError{Code: event.Code, Message: event.Message}
+			return &providerError{
+				Code:    fallbackString(event.Code, "provider_error"),
+				Message: providerErrorMessage(event.Message, event.Metadata.Raw),
+			}
 		}
 		return nil
 	}
@@ -227,14 +238,41 @@ func readProviderError(body io.Reader) string {
 	data, _ := io.ReadAll(io.LimitReader(body, 64*1024))
 	var payload struct {
 		Error struct {
-			Message string `json:"message"`
+			Message  string `json:"message"`
+			Metadata struct {
+				Raw string `json:"raw"`
+			} `json:"metadata"`
 		} `json:"error"`
 	}
 	if json.Unmarshal(data, &payload) == nil && payload.Error.Message != "" {
-		return payload.Error.Message
+		return providerErrorMessage(payload.Error.Message, payload.Error.Metadata.Raw)
 	}
 	if text := strings.TrimSpace(string(data)); text != "" {
 		return text
 	}
 	return fmt.Sprintf("Model provider returned an error.")
+}
+
+func providerErrorMessage(message, raw string) string {
+	var nested struct {
+		Error struct {
+			Message string `json:"message"`
+		} `json:"error"`
+	}
+	if raw != "" && json.Unmarshal([]byte(raw), &nested) == nil {
+		if detail := strings.TrimSpace(nested.Error.Message); detail != "" {
+			return truncateRunes(detail, 500)
+		}
+	}
+	if message = strings.TrimSpace(message); message != "" {
+		return truncateRunes(message, 500)
+	}
+	return "The model provider returned an error."
+}
+
+func fallbackString(value, fallback string) string {
+	if strings.TrimSpace(value) == "" {
+		return fallback
+	}
+	return value
 }
