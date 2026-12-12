@@ -58,7 +58,10 @@ func newOpenRouterProviderFromEnv() (*openRouterProvider, error) {
 }
 
 func openRouterFallbackModels() []string {
-	raw := env("SENSEI_OPENROUTER_FALLBACK_MODELS", "openrouter/free")
+	raw, configured := os.LookupEnv("SENSEI_OPENROUTER_FALLBACK_MODELS")
+	if !configured {
+		raw = "openrouter/free"
+	}
 	models := make([]string, 0, 2)
 	seen := map[string]bool{env("SENSEI_OPENROUTER_MODEL", defaultOpenRouterModel): true}
 	for _, value := range strings.Split(raw, ",") {
