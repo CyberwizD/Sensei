@@ -1,6 +1,7 @@
 import {
   DEFAULT_SETTINGS,
   LIMITS,
+  isManagedBackendUrl,
   loadSettings,
   newId,
   normalizeBackendUrl,
@@ -26,7 +27,7 @@ import {
   isScriptableUrl,
   readActiveTabContext,
 } from "./context.js";
-import { BackendError, checkHealth, streamTurn } from "./api.js";
+import { BackendError, checkHealth, provisionSession, streamTurn } from "./api.js";
 import { contextSourceLabel, summarizeReadingContext } from "./context-review.js";
 import { fitCropSize, imagePointFromClient, normalizeCropRect } from "./region-crop.js";
 import { transitionTurnState } from "./turn-state.js";
@@ -66,6 +67,7 @@ let queryFinal = "";
 let lastInterim = "";
 let mockNoticeShown = false;
 let initialized = false;
+let sessionProvisionPromise = null;
 
 if (document.readyState === "loading") {
   document.addEventListener("DOMContentLoaded", init, { once: true });
@@ -117,6 +119,10 @@ async function init() {
   updateContextChip("No page context", "No active page context yet.");
   await refreshMicPermissionState();
   await refreshActiveTab();
+  void ensureManagedBackendSession().catch(() => {
+    // A sleeping free service or temporary network error is retried on the
+    // first question without blocking the rest of the side panel.
+  });
 
   chrome.runtime.onMessage.addListener(onRuntimeMessage);
   chrome.runtime.sendMessage({ type: "SENSEI_PANEL_READY" }, (response) => {
@@ -499,7 +505,35 @@ function renderVoiceOptions() {
 function openSettings() {
   populateSettingsForm();
   if (!els.settingsDialog.open) els.settingsDialog.showModal();
-  els.backendUrl.focus();
+  els.voiceSelect.focus();
+}
+
+async function ensureManagedBackendSession({ force = false } = {}) {
+  if (!isManagedBackendUrl(settings.backendUrl)) return;
+  const expiresAt = Date.parse(settings.sessionExpiresAt || "");
+  const fresh = settings.sessionToken && Number.isFinite(expiresAt) && expiresAt > Date.now() + 86400000;
+  if (!force && fresh) return;
+  if (sessionProvisionPromise) return sessionProvisionPromise;
+
+  sessionProvisionPromise = (async () => {
+    const session = await provisionSession({
+      backendUrl: settings.backendUrl,
+      installationId: settings.installationId || newId(),
+    });
+    settings = await saveSettings({
+      ...settings,
+      sessionToken: session.token,
+      sessionExpiresAt: session.expiresAt,
+      installationId: session.installationId,
+    });
+    if (els.settingsDialog?.open) populateSettingsForm();
+  })();
+
+  try {
+    await sessionProvisionPromise;
+  } finally {
+    sessionProvisionPromise = null;
+  }
 }
 
 async function saveSettingsFromForm() {
@@ -1515,6 +1549,13 @@ async function ask(rawText, { source = "typed" } = {}) {
     }
   }
 
+  try {
+    await ensureManagedBackendSession();
+  } catch (error) {
+    handleTurnError(turn, error);
+    return;
+  }
+
   // A manual snapshot is consumed by this turn; its preview stays visible
   // until the answer finishes so the user can see what Sensei looked at.
   manualAttachment = null;
@@ -1560,38 +1601,53 @@ async function ask(rawText, { source = "typed" } = {}) {
     },
   };
 
+  const streamHandlers = {
+    signal: turn.controller.signal,
+    onMeta: (meta) => {
+      if (turn.aborted) return;
+      turn.meta = meta;
+      speaker.setResponseMode(meta?.responseMode);
+      if (meta?.mock && !mockNoticeShown) {
+        mockNoticeShown = true;
+        showNotice(
+          "Mock backend connected — replies are canned. Replace backend/ with your Go service for real answers.",
+          { kind: "info", ttl: 9000 },
+        );
+      }
+    },
+    onDelta: (delta) => {
+      if (turn.aborted || currentTurn !== turn) return;
+      turn.text += delta;
+      const message = store.update(assistantMessage.id, { content: turn.text });
+      if (message) refreshMessageNode(message);
+      if (appState !== "speaking") setState("speaking");
+      speaker.enqueue(delta);
+      scrollToLatest(false);
+    },
+    onDone: (meta) => {
+      if (turn.aborted || currentTurn !== turn) return;
+      turn.done = true;
+      turn.usage = meta?.usage || null;
+      speaker.flush();
+      maybeFinalizeTurn(turn);
+    },
+  };
+
   try {
-    await streamTurn(payload, {
-      signal: turn.controller.signal,
-      onMeta: (meta) => {
-        if (turn.aborted) return;
-        turn.meta = meta;
-        speaker.setResponseMode(meta?.responseMode);
-        if (meta?.mock && !mockNoticeShown) {
-          mockNoticeShown = true;
-          showNotice(
-            "Mock backend connected — replies are canned. Replace backend/ with your Go service for real answers.",
-            { kind: "info", ttl: 9000 },
-          );
-        }
-      },
-      onDelta: (delta) => {
-        if (turn.aborted || currentTurn !== turn) return;
-        turn.text += delta;
-        const message = store.update(assistantMessage.id, { content: turn.text });
-        if (message) refreshMessageNode(message);
-        if (appState !== "speaking") setState("speaking");
-        speaker.enqueue(delta);
-        scrollToLatest(false);
-      },
-      onDone: (meta) => {
-        if (turn.aborted || currentTurn !== turn) return;
-        turn.done = true;
-        turn.usage = meta?.usage || null;
-        speaker.flush();
-        maybeFinalizeTurn(turn);
-      },
-    });
+    try {
+      await streamTurn(payload, streamHandlers);
+    } catch (error) {
+      const sessionRejected =
+        error instanceof BackendError &&
+        (error.status === 401 || error.status === 403) &&
+        isManagedBackendUrl(settings.backendUrl) &&
+        !turn.text;
+      if (!sessionRejected) throw error;
+
+      await ensureManagedBackendSession({ force: true });
+      payload.sessionToken = settings.sessionToken;
+      await streamTurn(payload, streamHandlers);
+    }
 
     if (turn.aborted || currentTurn !== turn) return;
     turn.done = true;
@@ -1705,7 +1761,9 @@ function handleTurnError(turn, error) {
 function friendlyBackendError(error) {
   if (error instanceof BackendError) {
     if (error.status === 401 || error.status === 403) {
-      return `The backend rejected the session (HTTP ${error.status}). Check the session token in Settings.`;
+      return isManagedBackendUrl(settings.backendUrl)
+        ? "Sensei could not establish a secure session. Please try again."
+        : `The backend rejected the session (HTTP ${error.status}). Check the session token in Advanced settings.`;
     }
     if (error.status === 429) {
       return "The backend's rate limit or budget cap was reached. Wait a moment, then try again.";
