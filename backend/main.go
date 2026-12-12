@@ -7,7 +7,6 @@
 package main
 
 import (
-	"crypto/subtle"
 	"encoding/json"
 	"fmt"
 	"log"
@@ -94,6 +93,11 @@ var dailyLimiter = struct {
 
 func main() {
 	addr := env("SENSEI_ADDR", "127.0.0.1:8787")
+	if os.Getenv("SENSEI_TOKEN_SIGNING_KEY") != "" {
+		if _, err := deviceSigningKey(); err != nil {
+			log.Fatal(err)
+		}
+	}
 	delay := envDuration("SENSEI_MOCK_DELAY_MS", 40*time.Millisecond)
 	if delay <= 0 {
 		delay = time.Millisecond
@@ -107,6 +111,7 @@ func main() {
 	mux.HandleFunc("/health", func(w http.ResponseWriter, r *http.Request) {
 		handleHealth(w, r, provider)
 	})
+	mux.HandleFunc("/v1/session", handleSession)
 	mux.HandleFunc("/v1/turn", func(w http.ResponseWriter, r *http.Request) {
 		handleTurn(w, r, provider)
 	})
@@ -124,7 +129,9 @@ func main() {
 	log.Printf("  health:  GET  /health")
 	log.Printf("  turn:    POST /v1/turn  (SSE)")
 	log.Printf("  model:   %s (mock=%t)", provider.Model(), provider.Mock())
-	if os.Getenv("SENSEI_DEV_TOKEN") != "" {
+	if sessionProvisioningEnabled() {
+		log.Printf("  auth:    automatic signed device sessions")
+	} else if os.Getenv("SENSEI_DEV_TOKEN") != "" {
 		log.Printf("  auth:    bearer token required")
 	} else {
 		log.Printf("  auth:    disabled (set SENSEI_DEV_TOKEN to enable)")
@@ -140,11 +147,12 @@ func handleHealth(w http.ResponseWriter, r *http.Request, provider turnProvider)
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{
-		"ok":      true,
-		"service": "sensei-backend",
-		"mock":    provider.Mock(),
-		"model":   provider.Model(),
-		"time":    time.Now().UTC().Format(time.RFC3339),
+		"ok":                  true,
+		"service":             "sensei-backend",
+		"mock":                provider.Mock(),
+		"model":               provider.Model(),
+		"sessionProvisioning": sessionProvisioningEnabled(),
+		"time":                time.Now().UTC().Format(time.RFC3339),
 	})
 }
 
@@ -507,27 +515,14 @@ func allowDailyRequest(key string, limit int) bool {
 }
 
 func rateKey(r *http.Request) string {
-	if auth := r.Header.Get("Authorization"); auth != "" {
-		return "auth:" + auth
+	if principal, ok := authPrincipal(r); ok {
+		return "auth:" + principal
 	}
 	host, _, err := net.SplitHostPort(r.RemoteAddr)
 	if err != nil || host == "" {
 		host = r.RemoteAddr
 	}
 	return "ip:" + host
-}
-
-func authorized(r *http.Request) bool {
-	expected := os.Getenv("SENSEI_DEV_TOKEN")
-	if expected == "" {
-		return true
-	}
-	header := r.Header.Get("Authorization")
-	provided := strings.TrimPrefix(header, "Bearer ")
-	if provided == header {
-		return false
-	}
-	return subtle.ConstantTimeCompare([]byte(provided), []byte(expected)) == 1
 }
 
 func withCORS(next http.Handler) http.Handler {
