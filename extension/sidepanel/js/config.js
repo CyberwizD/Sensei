@@ -1,6 +1,10 @@
+export const MANAGED_BACKEND_URL = "https://sensei-i7l0.onrender.com";
+
 export const DEFAULT_SETTINGS = Object.freeze({
-  backendUrl: "http://127.0.0.1:8787",
+  backendUrl: MANAGED_BACKEND_URL,
   sessionToken: "",
+  sessionExpiresAt: "",
+  installationId: "",
   lang: "en-US",
   voiceURI: "",
   rate: 1.05,
@@ -15,13 +19,19 @@ const SETTINGS_KEY = "senseiSettings";
 export async function loadSettings() {
   try {
     const stored = await chrome.storage.local.get(SETTINGS_KEY);
-    const merged = { ...DEFAULT_SETTINGS, ...(stored[SETTINGS_KEY] || {}) };
+    const saved = stored[SETTINGS_KEY] || {};
+    const merged = { ...DEFAULT_SETTINGS, ...saved };
+    const savedBackend = String(saved.backendUrl || "").trim();
+    const backendUrl = !savedBackend || isLegacyLocalBackend(savedBackend)
+      ? MANAGED_BACKEND_URL
+      : savedBackend;
     return {
-      backendUrl:
-        typeof merged.backendUrl === "string" && merged.backendUrl.trim()
-          ? merged.backendUrl.trim()
-          : DEFAULT_SETTINGS.backendUrl,
+      backendUrl,
       sessionToken: String(merged.sessionToken || ""),
+      sessionExpiresAt: String(merged.sessionExpiresAt || ""),
+      installationId: validInstallationId(merged.installationId)
+        ? String(merged.installationId)
+        : newId(),
       lang: String(merged.lang || DEFAULT_SETTINGS.lang),
       voiceURI: String(merged.voiceURI || ""),
       rate: clampRate(merged.rate),
@@ -39,6 +49,10 @@ export async function saveSettings(settings) {
   const payload = {
     backendUrl: normalizeBackendUrl(settings.backendUrl),
     sessionToken: String(settings.sessionToken || ""),
+    sessionExpiresAt: String(settings.sessionExpiresAt || ""),
+    installationId: validInstallationId(settings.installationId)
+      ? String(settings.installationId)
+      : newId(),
     lang: String(settings.lang || DEFAULT_SETTINGS.lang),
     voiceURI: String(settings.voiceURI || ""),
     rate: clampRate(settings.rate),
@@ -49,6 +63,26 @@ export async function saveSettings(settings) {
   };
   await chrome.storage.local.set({ [SETTINGS_KEY]: payload });
   return payload;
+}
+
+export function isManagedBackendUrl(value) {
+  try {
+    return normalizeBackendUrl(value) === MANAGED_BACKEND_URL;
+  } catch {
+    return false;
+  }
+}
+
+function isLegacyLocalBackend(value) {
+  try {
+    return normalizeBackendUrl(value) === "http://127.0.0.1:8787";
+  } catch {
+    return false;
+  }
+}
+
+function validInstallationId(value) {
+  return /^[A-Za-z0-9_-]{8,128}$/.test(String(value || ""));
 }
 
 export function normalizeBackendUrl(raw) {
