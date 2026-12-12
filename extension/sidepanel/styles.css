@@ -1062,6 +1062,32 @@ kbd {
   margin-top: 2px;
 }
 
+.advanced-settings {
+  padding: 9px 10px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--bg);
+}
+
+.advanced-settings summary {
+  color: var(--muted);
+  cursor: pointer;
+  font-size: 11.5px;
+  font-weight: 600;
+}
+
+.advanced-settings[open] summary {
+  margin-bottom: 10px;
+}
+
+.advanced-settings .field + .field {
+  margin-top: 10px;
+}
+
+.advanced-settings .ghost-btn {
+  margin-top: 10px;
+}
+
 .ghost-btn,
 .primary-btn,
 .danger-btn {
