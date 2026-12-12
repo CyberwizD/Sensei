@@ -262,6 +262,38 @@ export async function checkHealth(settings, timeoutMs = 6000) {
   }
 }
 
+export async function provisionSession(settings, timeoutMs = 75000) {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    const response = await fetch(`${baseUrl(settings.backendUrl)}/v1/session`, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Accept: "application/json",
+        "X-Sensei-Client": `${CLIENT_NAME}/${clientVersion()}`,
+      },
+      body: JSON.stringify({ installationId: settings.installationId || "" }),
+      signal: controller.signal,
+      cache: "no-store",
+    });
+    if (!response.ok) throw await toBackendError(response);
+    const body = parseJson(await response.text());
+    if (!body || typeof body.token !== "string" || !body.token) {
+      throw new BackendError("Sensei could not establish a secure device session.", {
+        code: "bad_session_response",
+      });
+    }
+    return {
+      token: body.token,
+      installationId: String(body.installationId || settings.installationId || ""),
+      expiresAt: String(body.expiresAt || ""),
+    };
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 function turnUrl(rawBase) {
   return `${baseUrl(rawBase)}/v1/turn`;
 }
