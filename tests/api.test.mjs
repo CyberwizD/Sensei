@@ -1,7 +1,12 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 
-import { BackendError, SSEParser, streamTurn } from "../extension/sidepanel/js/api.js";
+import {
+  BackendError,
+  SSEParser,
+  provisionSession,
+  streamTurn,
+} from "../extension/sidepanel/js/api.js";
 
 function withFetch(handler) {
   const original = globalThis.fetch;
@@ -226,6 +231,33 @@ test("streamTurn rejects an empty SSE response", async () => {
         ),
       (error) => error instanceof BackendError && error.code === "empty_response",
     );
+  } finally {
+    restore();
+  }
+});
+
+test("provisionSession obtains a per-install bearer token", async () => {
+  const restore = withFetch(async (url, init) => {
+    assert.equal(url, "https://sensei.test/v1/session");
+    assert.equal(init.method, "POST");
+    assert.deepEqual(JSON.parse(init.body), { installationId: "install-test-1234" });
+    return new Response(
+      JSON.stringify({
+        token: "v1.payload.signature",
+        installationId: "install-test-1234",
+        expiresAt: "2027-01-10T00:00:00Z",
+      }),
+      { status: 201, headers: { "content-type": "application/json" } },
+    );
+  });
+  try {
+    const session = await provisionSession({
+      backendUrl: "https://sensei.test",
+      installationId: "install-test-1234",
+    });
+    assert.equal(session.token, "v1.payload.signature");
+    assert.equal(session.installationId, "install-test-1234");
+    assert.equal(session.expiresAt, "2027-01-10T00:00:00Z");
   } finally {
     restore();
   }
