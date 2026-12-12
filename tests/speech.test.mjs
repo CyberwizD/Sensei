@@ -14,7 +14,12 @@ import {
   takeSentences,
   wordTokens,
 } from "../extension/sidepanel/js/speech.js";
-import { clampRate, normalizeBackendUrl } from "../extension/sidepanel/js/config.js";
+import {
+  MANAGED_BACKEND_URL,
+  clampRate,
+  isManagedBackendUrl,
+  normalizeBackendUrl,
+} from "../extension/sidepanel/js/config.js";
 
 test("takeSentences keeps incomplete text for the next stream chunk", () => {
   const result = takeSentences("Hello world. This is still");
@@ -104,6 +109,12 @@ test("normalizeBackendUrl adds a scheme and trims trailing slashes", () => {
   );
   assert.throws(() => normalizeBackendUrl(""));
   assert.throws(() => normalizeBackendUrl("ftp://example.com"));
+});
+
+test("Sensei recognizes only its managed production backend", () => {
+  assert.equal(MANAGED_BACKEND_URL, "https://sensei-i7l0.onrender.com");
+  assert.equal(isManagedBackendUrl("https://sensei-i7l0.onrender.com/"), true);
+  assert.equal(isManagedBackendUrl("http://127.0.0.1:8787"), false);
 });
 
 test("clampRate bounds speaking speed", () => {
