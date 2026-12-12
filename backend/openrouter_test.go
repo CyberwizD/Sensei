@@ -107,6 +107,13 @@ func TestOpenRouterRejectsInvalidDataPolicy(t *testing.T) {
 	}
 }
 
+func TestOpenRouterFallbackModelsCanBeDisabled(t *testing.T) {
+	t.Setenv("SENSEI_OPENROUTER_FALLBACK_MODELS", "")
+	if models := openRouterFallbackModels(); len(models) != 0 {
+		t.Fatalf("fallback models = %#v, want none", models)
+	}
+}
+
 func TestProviderErrorUsesNestedOpenRouterMessage(t *testing.T) {
 	stream := strings.NewReader("data: {\"type\":\"error\",\"code\":\"provider_error\",\"message\":\"Provider returned error\",\"metadata\":{\"raw\":\"{\\\"error\\\":{\\\"message\\\":\\\"content safety screening is temporarily unavailable\\\"}}\"}}\n\n")
 	_, err := readOpenAIStream(context.Background(), stream, func(string) error { return nil })
