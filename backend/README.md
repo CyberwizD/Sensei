@@ -66,6 +66,33 @@ eligible endpoint:
 SENSEI_OPENROUTER_ZDR=true
 ```
 
+The current free Nemotron endpoint requires OpenRouter's free-model training
+policy. For non-sensitive prototype material, set this on Render and enable the
+matching option in OpenRouter's Privacy settings:
+
+```bash
+SENSEI_OPENROUTER_DATA_COLLECTION=allow
+```
+
+Nemotron remains the primary model. `openrouter/free` is the default secondary
+model so image turns can continue when NVIDIA's vision or safety service is
+temporarily unavailable.
+
+## Automatic extension sessions
+
+Production builds of the extension already point to the managed Sensei backend.
+Set a random signing key on Render to let each extension installation obtain its
+own 30-day bearer token automatically:
+
+```bash
+SENSEI_TOKEN_SIGNING_KEY=at-least-32-random-characters
+```
+
+Generate one with `openssl rand -hex 32`. Keep it only in Render's environment
+settings. `POST /v1/session` is rate-limited and never returns this signing key.
+`SENSEI_DEV_TOKEN` remains an optional developer override and is not shipped in
+the extension.
+
 ## Configuration
 
 | Variable | Default | Purpose |
@@ -73,6 +100,7 @@ SENSEI_OPENROUTER_ZDR=true
 | `SENSEI_PROVIDER` | `openrouter` when its key exists, then `openai`, otherwise `mock` | Provider selection. |
 | `OPENROUTER_API_KEY` | — | OpenRouter key, server-side only. |
 | `SENSEI_OPENROUTER_MODEL` | `nvidia/nemotron-3.5-super-vl:free` | OpenRouter text-and-vision model. |
+| `SENSEI_OPENROUTER_FALLBACK_MODELS` | `openrouter/free` | Comma-separated model fallback chain. Empty disables cross-model fallback. |
 | `SENSEI_OPENROUTER_BASE_URL` | `https://openrouter.ai/api/v1` | OpenRouter API base URL. |
 | `SENSEI_OPENROUTER_REASONING_EFFORT` | `low` | Bounds reasoning latency for spoken explanations. |
 | `SENSEI_OPENROUTER_DATA_COLLECTION` | `deny` | `deny` excludes endpoints OpenRouter marks as collecting user data; `allow` opts out of that filter. |
@@ -87,6 +115,7 @@ SENSEI_OPENROUTER_ZDR=true
 | `SENSEI_DAILY_TURN_LIMIT` | `200` for real providers | In-memory daily model-call cap per token/IP. Set `0` to disable. |
 | `SENSEI_PROVIDER_TIMEOUT_MS` | `90000` | Upstream turn timeout. |
 | `SENSEI_DEV_TOKEN` | empty | Optional bearer token required from the extension. Use one outside localhost. |
+| `SENSEI_TOKEN_SIGNING_KEY` | empty | Enables automatic signed per-install sessions. Must be at least 32 characters. |
 | `SENSEI_ADDR` | `127.0.0.1:8787` | Listen address. |
 | `SENSEI_MOCK_DELAY_MS` | `40` | Delay between mock chunks. |
 
@@ -107,13 +136,15 @@ independent guarantee of provider compliance.
 - Prompt-injection delimiters with escaped document text.
 - `store: false` on every Responses API request.
 - OpenRouter data-collection filtering, with optional ZDR enforcement.
+- Cross-model fallback for temporary provider/image outages.
+- Rate-limited automatic per-install session provisioning with signed expiring tokens.
 - Exact local handling for explicit verbatim reading.
 - Protocol, vision-payload, race, and cancellation integration tests.
 
 ## Remaining production hardening
 
 1. Replace the in-memory rate limiter with shared persistent per-user budgets.
-2. Add a pairing/login flow that mints short-lived, revocable session tokens.
+2. Replace anonymous device sessions with real accounts before billing or subscriptions.
 3. Put TLS and a buffering-disabled reverse proxy in front of the service.
 4. Add content-free latency, failure, token, and cost telemetry.
 5. Confirm the provider retention policy required for the intended users.
