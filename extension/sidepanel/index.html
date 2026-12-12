@@ -155,17 +155,6 @@
           <button id="closeSettingsBtn" class="icon-btn" type="button" aria-label="Close settings">×</button>
         </header>
 
-        <label class="field">
-          <span>Backend URL</span>
-          <input id="backendUrl" type="url" spellcheck="false" placeholder="http://127.0.0.1:8787" />
-          <small>Your Go proxy holds the model keys. The extension never stores them.</small>
-        </label>
-
-        <label class="field">
-          <span>Session token <em>optional</em></span>
-          <input id="sessionToken" type="password" spellcheck="false" placeholder="dev token" />
-        </label>
-
         <div class="field">
           <span>Voice</span>
           <select id="voiceSelect"></select>
@@ -217,11 +206,26 @@
           </span>
         </label>
 
-        <div class="settings-actions">
+        <details class="advanced-settings">
+          <summary>Advanced developer settings</summary>
+          <label class="field">
+            <span>Backend URL</span>
+            <input id="backendUrl" type="url" spellcheck="false" placeholder="https://sensei-i7l0.onrender.com" />
+            <small>Sensei is configured automatically. Change this only when developing against another backend.</small>
+          </label>
+
+          <label class="field">
+            <span>Session token <em>optional override</em></span>
+            <input id="sessionToken" type="password" spellcheck="false" placeholder="Automatically provisioned" />
+          </label>
+
           <button id="testBackendBtn" class="ghost-btn" type="button">Test connection</button>
+          <p id="healthStatus" class="health" hidden></p>
+        </details>
+
+        <div class="settings-actions">
           <button class="primary-btn" type="submit">Save</button>
         </div>
-        <p id="healthStatus" class="health" hidden></p>
 
         <div class="danger-zone">
           <button id="clearSessionBtn" class="danger-btn" type="button">Start a new session</button>
@@ -257,7 +261,7 @@
         </div>
 
         <p class="context-privacy">
-          This context is sent to the backend configured in Settings for this question. Sensei does not write page text or frames to extension storage.
+          This context is sent to Sensei's managed AI service for this question. Sensei does not write page text or frames to extension storage. The free prototype provider may retain or use submitted context for model improvement, so do not send confidential material.
         </p>
 
         <label id="rememberContextWrap" class="check compact">
