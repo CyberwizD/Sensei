@@ -63,8 +63,12 @@ func TestOpenRouterProviderStreamsVisionWithPrivateRouting(t *testing.T) {
 		t.Fatalf("usage = %+v", usage)
 	}
 
-	if received["model"] != defaultOpenRouterModel || received["stream"] != true || received["store"] != false {
+	if received["stream"] != true || received["store"] != false {
 		t.Fatalf("core request fields = %#v", received)
+	}
+	models, ok := received["models"].([]any)
+	if !ok || len(models) != 2 || models[0] != defaultOpenRouterModel || models[1] != "openrouter/free" {
+		t.Fatalf("model fallback chain = %#v", received["models"])
 	}
 	providerOptions, ok := received["provider"].(map[string]any)
 	if !ok || providerOptions["data_collection"] != "deny" || providerOptions["zdr"] != true {
@@ -99,6 +103,15 @@ func TestOpenRouterRejectsInvalidDataPolicy(t *testing.T) {
 	_, err := newOpenRouterProviderFromEnv()
 	providerErr := asProviderError(err)
 	if providerErr.Code != "bad_provider_config" {
+		t.Fatalf("provider error = %+v", providerErr)
+	}
+}
+
+func TestProviderErrorUsesNestedOpenRouterMessage(t *testing.T) {
+	stream := strings.NewReader("data: {\"type\":\"error\",\"code\":\"provider_error\",\"message\":\"Provider returned error\",\"metadata\":{\"raw\":\"{\\\"error\\\":{\\\"message\\\":\\\"content safety screening is temporarily unavailable\\\"}}\"}}\n\n")
+	_, err := readOpenAIStream(context.Background(), stream, func(string) error { return nil })
+	providerErr := asProviderError(err)
+	if providerErr.Message != "content safety screening is temporarily unavailable" {
 		t.Fatalf("provider error = %+v", providerErr)
 	}
 }
